@@ -13,6 +13,13 @@ export type OptionFacts = {
 };
 
 type Preferences = Trip["preferences"];
+const staleAfterMinutes = 60;
+
+export function staleQuoteReason({ offer, source }: OptionFacts) {
+  if (offer.quotedAt && Date.parse(source.observedAt) - Date.parse(offer.quotedAt) > staleAfterMinutes * 60_000) {
+    return `Supplier quote was already more than ${staleAfterMinutes} minutes old when checked.`;
+  }
+}
 const priorities = {
   total_cost: "complete estimated trip cost, then pickup and return travel time",
   pickup_access: "pickup travel time, then estimated trip cost and return travel time",
@@ -33,7 +40,8 @@ export function evaluateOption(option: OptionFacts, preferences: Preferences) {
     : rentalTotalCents + pickup.costCents + dropoff.costCents;
   // A subtotal in another currency cannot be combined with local access estimates.
   const currencyMatches = option.offer.currency === preferences.currency;
-  const estimatedTotal = currencyMatches ? estimatedTotalCents : null;
+  const staleReason = staleQuoteReason(option);
+  const estimatedTotal = currencyMatches && !staleReason ? estimatedTotalCents : null;
   const reasons: string[] = [];
   const unknowns: string[] = [];
 
@@ -53,6 +61,7 @@ export function evaluateOption(option: OptionFacts, preferences: Preferences) {
     if (value === null) unknowns.push(`${metric} is unknown.`);
     else if (value > limit) reasons.push(`${metric} exceeds the requested limit.`);
   }
+  if (staleReason) unknowns.push(staleReason);
   if (missingCharges.length) unknowns.push("One or more required rental charges are unknown.");
   if (pickup.costCents === null) unknowns.push("Pickup access cost is unknown.");
   if (dropoff.costCents === null) unknowns.push("Return access cost is unknown.");

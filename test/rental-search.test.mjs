@@ -368,6 +368,64 @@ test("shopping completes all ordered pairs for three independent suppliers witho
   assert.ok(result.options.every(({ offer }) => offer.quotedAt === newer));
 });
 
+test("an older one-way quote cannot beat a current quote with known taxes and fees", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2029-01-01T12:00:00Z") });
+  const selected = (branchId) => ["avis", "hertz", "enterprise"].map((supplier) => ({ supplier, branchId }));
+  const request = {
+    ...trip,
+    origin: { ...trip.origin, candidateBranches: selected("local") },
+    destination: { ...trip.destination, candidateBranches: selected("apt") },
+  };
+  const cases = [
+    ["avis", { ...completeCharges, base: 100, taxes: 10, oneWay: 20 }, "2029-01-01T10:59:59Z"],
+    ["hertz", { ...completeCharges, taxes: 1400 }, "2029-01-01T11:00:00Z"],
+    ["enterprise", { ...completeCharges, base: 500, oneWay: null }],
+  ];
+  const sources = cases.map(([brand, charges, quotedAt]) => supplier([tool("fixture", {
+    async quote(input) {
+      assert.equal(input.pickupId, "local");
+      assert.equal(input.returnId, "apt");
+      assert.equal(input.pickupAt, trip.pickupAt);
+      assert.equal(input.returnAt, trip.returnAt);
+      return quote(charges, { quotedAt });
+    },
+  }, "fixture")], brand));
+  const result = await compareRentals(request, sources, "fixture");
+  assert.equal(result.recommendation, "hertz/local/apt/car");
+  const [hertz, avis, enterprise] = ["hertz", "avis", "enterprise"]
+    .map((brand) => result.options.find(({ id }) => id === `${brand}/local/apt/car`));
+  assert.equal(hertz.rentalTotalCents, 23200);
+  assert.equal(hertz.estimatedTotalCents, 26100);
+  assert.equal(avis.status, "provisional");
+  assert.equal(avis.rank, null);
+  assert.equal(avis.knownRentalCents, 130);
+  assert.equal(avis.estimatedTotalCents, null);
+  assert.match(avis.reasons.join(" "), /more than 60 minutes/);
+  assert.equal(enterprise.status, "provisional");
+  assert.deepEqual(enterprise.missingCharges, ["oneWay"]);
+  assert.deepEqual(result.coverage.map(({ pairs, pairsChecked }) => [pairsChecked, pairs[0].status]),
+    [[1, "partial"], [1, "complete"], [1, "partial"]]);
+  assert.match(result.attempts.find(({ supplierId, operation }) => supplierId === "avis" && operation === "quote").reason,
+    /more than 60 minutes/);
+});
+
+test("an older quote allows fallback for the same offering", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2029-01-01T12:00:00Z") });
+  const stale = tool("cached", { async quote() {
+    return quote(completeCharges, { quotedAt: "2028-12-31T12:00:00Z" });
+  } }, "fixture");
+  const current = tool("current", { async quote() {
+    return quote({ ...completeCharges, base: 19000 });
+  } }, "fixture");
+  const result = await compareRentals(onePair, [supplier([stale, current])], "fixture");
+  assert.equal(result.options.length, 1);
+  assert.equal(result.options[0].source.id, "current");
+  assert.equal(result.options[0].estimatedTotalCents, 23700);
+  assert.equal(result.recommendation, "test/local/apt/car");
+  assert.equal(result.coverage[0].pairs[0].status, "complete");
+  assert.equal(result.coverage[0].quotesAttempted, 2);
+});
+
 test("supplier stop signals prevent further paced calls and leave the remaining pairs untried", async () => {
   let calls = 0;
   const blocked = tool("blocked", {

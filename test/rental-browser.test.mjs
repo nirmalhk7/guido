@@ -13,6 +13,9 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
   skip: !browserEnabled, timeout: 45_000,
 }, async (t) => {
   const calls = [];
+  const now = Date.now();
+  const currentQuoteAt = new Date(now).toISOString();
+  const staleQuoteAt = new Date(now - 86_400_000).toISOString();
   const branches = ["san-mateo", "belmont", "sfo"].map((id, index) => ({
     id, name: ["San Mateo test branch", "Belmont test branch", "SFO test branch"][index],
     kind: index === 2 ? "airport" : "non_airport",
@@ -34,11 +37,12 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
     if (pair === "belmont/san-mateo") return res.writeHead(302, { location: "/sign-in" }).end();
     if (pair === "sfo/san-mateo") return res.writeHead(200, { "content-type": "text/html" }).end("<title>Verify your browser</title>");
     if (pair === "sfo/sfo") return respond({ status: "no_cars" });
-    const base = pair === "belmont/sfo" ? 13000 : pair === "sfo/belmont" ? 19000 : 20000;
+    const base = pair === "belmont/sfo" ? 13000 : pair === "sfo/belmont" ? 12000 : 20000;
     return respond({
       status: "available",
       offers: [{
-        id: "economy", vehicle: "Sample economy", carClass: "economy", currency: "USD", quotedAt: "2026-11-23T10:00:00Z",
+        id: "economy", vehicle: "Sample economy", carClass: "economy", currency: "USD",
+        quotedAt: pair === "sfo/belmont" ? staleQuoteAt : currentQuoteAt,
         sourceUrl: `http://${req.headers.host}/checkout`,
         ...(pair === "san-mateo/belmont" && { supplementalEvidence: [{
           operation: "rate_rules", status: "informational",
@@ -106,7 +110,13 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
   assert.equal(result.recommendation, "enterprise/belmont/sfo/economy");
   assert.equal(result.options[0].source.id, "chromium");
   assert.equal(result.options[0].source.url, `${stubOrigin}/quotes`);
-  assert.equal(result.options[0].offer.quotedAt, "2026-11-23T10:00:00Z");
+  assert.equal(result.options[0].offer.quotedAt, currentQuoteAt);
+  const stale = result.options.find(({ id }) => id === "enterprise/sfo/belmont/economy");
+  assert.equal(stale.offer.quotedAt, staleQuoteAt);
+  assert.equal(stale.knownRentalCents, 12000);
+  assert.equal(stale.rank, null);
+  assert.equal(stale.estimatedTotalCents, null);
+  await page.getByText("Supplier quote was already more than 60 minutes old when checked.", { exact: true }).waitFor();
   const provisional = result.options.find(({ id }) => id === "enterprise/san-mateo/belmont/economy");
   assert.equal(provisional.estimatedTotalCents, null);
   assert.equal(provisional.offer.supplementalEvidence[0].sourceUrl, `${stubOrigin}/quotes`);
@@ -116,7 +126,7 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
   assert.equal(coverage.pairsChecked, 9);
   assert.equal(coverage.pairs.filter(({ status }) => status === "unavailable").length, 3);
   assert.equal(coverage.pairs.filter(({ status }) => status === "no_cars").length, 1);
-  assert.equal(coverage.pairs.filter(({ status }) => status === "partial").length, 1);
+  assert.equal(coverage.pairs.filter(({ status }) => status === "partial").length, 2);
   const quoteCalls = calls.filter(({ path }) => path === "/quotes");
   assert.equal(calls.length, 10);
   assert.equal(quoteCalls.length, 9);
