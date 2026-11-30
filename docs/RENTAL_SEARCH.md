@@ -293,6 +293,9 @@ The total is an estimate using those access costs. A provisional offer with
 unknown charges or access costs exposes its known subtotal and remains
 unranked. Only quote currency matching the request can be ranked. The
 result records supplier quote time when provided and Guido's observation time.
+Quotes already more than 60 minutes old when observed stay unranked. Their
+reported charges remain visible, and Guido tries eligible fallback sources.
+Sources that omit a quote time can still supply a rankable quote.
 Search stops at comparison. The standalone service has only the rental search
 API and the two views.
 

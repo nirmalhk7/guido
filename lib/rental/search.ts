@@ -4,7 +4,7 @@ import {
   type Branch, type CatalogRequest, type Environment, type FollowupOperation, type QuoteFollowup, type RunFollowup,
   type QuoteRequest, type Supplier, type Tool, type Trip,
 } from "./contracts.ts";
-import { rankOptions, type EvaluatedBranch, type OptionFacts } from "./rank.ts";
+import { rankOptions, staleQuoteReason, type EvaluatedBranch, type OptionFacts } from "./rank.ts";
 
 const maxConcurrentQuotes = 3;
 const operationTimeout = 8_000;
@@ -186,7 +186,7 @@ async function discover(supplier: string, tools: ProviderTool[], input: CatalogR
 }
 
 function quoteCoverage(option: OptionFacts, request: QuoteRequest) {
-  if (option.offer.currency !== request.currency
+  if (staleQuoteReason(option) || option.offer.currency !== request.currency
     || (request.carClass && option.offer.carClass !== request.carClass)
     || (request.minSeats !== undefined && (option.offer.seats ?? 0) < request.minSeats)) return 0;
   return chargeKeys.filter((key) => option.offer.charges[key] != null).length;
@@ -228,6 +228,7 @@ async function quotePair(
       } else {
         const observedAt = new Date().toISOString();
         let complete = !quote.partialReason;
+        let staleReason: string | undefined;
         for (const offer of quote.offers) {
           const option: OptionFacts = {
             id: [supplier.id, pickup.id, dropoff.id, offer.id].join("/"),
@@ -240,10 +241,11 @@ async function quotePair(
             if (followup) plans.set(offer.id, { source: tool, option, followup });
             else plans.delete(offer.id);
           }
+          staleReason ??= staleQuoteReason(option);
           complete &&= quoteCoverage(option, input) === chargeKeys.length;
         }
         row.outcome = complete ? "complete" : "partial";
-        if (!complete) row.reason = quote.partialReason ?? "Some required charges or quotes meeting the requested vehicle and currency criteria were unavailable.";
+        if (!complete) row.reason = quote.partialReason ?? staleReason ?? "Some required charges or quotes meeting the requested vehicle and currency criteria were unavailable.";
         if (!quote.partialReason && [...options.values()].every((option) => quoteCoverage(option, input) === chargeKeys.length)) {
           outcome = "complete";
           break;
