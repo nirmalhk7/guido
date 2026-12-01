@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { SaxesParser } from "saxes";
-import { ToolReadError, type Branch, type FollowupOperation, type OfferEvidence, type QuoteRequest, type RunFollowup, type Tool } from "../contracts.ts";
+import { coordinatesSchema, ToolReadError, type Branch, type FollowupOperation, type OfferEvidence, type QuoteRequest, type RunFollowup, type Tool } from "../contracts.ts";
 
 export const travelportVendors = { hertz: "ZE", avis: "ZI", enterprise: "ET" } as const;
 type Brand = keyof typeof travelportVendors;
@@ -17,6 +17,7 @@ const maxResponseBytes = 2 * 1024 * 1024;
 const stationType = /^[A-Za-z]{2,32}$/;
 const marketCode = /^[A-Z]{3}$/;
 const stationNumber = /^\d{1,8}$/;
+const finiteXmlDouble = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const airportTypes = new Set(["Airport", "Terminal", "OffTerminal", "AirportMain", "AirportSecondary"]);
 
 export type TravelportSettings = {
@@ -79,6 +80,14 @@ function stationFromId(id: string, vendor: string) {
   return { market, type, number };
 }
 
+function parseCoordinates(item: Element) {
+  const fields = child(item, "CoordinateLocation", common)?.fields;
+  const latitude = fields?.latitude?.trim() ?? "";
+  const longitude = fields?.longitude?.trim() ?? "";
+  if (!finiteXmlDouble.test(latitude) || !finiteXmlDouble.test(longitude)) return undefined;
+  return coordinatesSchema.safeParse({ latitude: Number(latitude), longitude: Number(longitude) }).data;
+}
+
 function parseStation(item: Element, vendor: string): Branch | null {
   const vendorLocation = child(item, "VendorLocation", common);
   const info = child(item, "LocationInformation");
@@ -98,7 +107,7 @@ function parseStation(item: Element, vendor: string): Branch | null {
   return {
     id: stationId(vendor, { market, type, number }),
     name: cleanLabel(street) ?? `${market} ${airport ? "airport" : "rental station"} ${number}`,
-    kind: airport ? "airport" : "non_airport", address: branchAddress,
+    kind: airport ? "airport" : "non_airport", address: branchAddress, coordinates: parseCoordinates(item),
     catalogDistanceKm: Number.isFinite(kilometers) && kilometers >= 0 && kilometers <= 20_000 ? kilometers : undefined,
   };
 }

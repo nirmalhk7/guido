@@ -6,7 +6,7 @@ const money = z.int().min(0).max(100_000_000);
 const minutes = z.number().min(0).max(1440);
 const dateTime = z.iso.datetime({ offset: true });
 const currency = z.string().regex(/^[A-Z]{3}$/);
-const coordinates = z.strictObject({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) });
+export const coordinatesSchema = z.strictObject({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) });
 export const branchKind = z.enum(["airport", "non_airport"]);
 const access = z.strictObject({
   minutes: minutes.nullable().default(null),
@@ -17,7 +17,7 @@ const area = z.strictObject({
   area: label,
   // Precise endpoints and user estimates stay in the comparison process.
   label: label.optional(),
-  coordinates: coordinates.optional(),
+  coordinates: coordinatesSchema.optional(),
   candidateBranches: z.array(z.strictObject({ supplier: id, branchId: id })).min(1).max(100).optional(),
   accessByBranch: z.array(z.strictObject({ supplier: id, branchId: id, ...access.shape })).max(100).default([]),
 }).refine(({ accessByBranch }) => new Set(accessByBranch.map(({ supplier, branchId }) =>
@@ -51,7 +51,7 @@ export const branchSchema = z.strictObject({
   name: label,
   kind: branchKind,
   address: label.optional(),
-  coordinates: coordinates.optional(),
+  coordinates: coordinatesSchema.optional(),
   // Area-center estimates, in the requested currency.
   centerToPickup: access.optional(),
   returnToCenter: access.optional(),

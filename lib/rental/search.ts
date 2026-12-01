@@ -351,10 +351,15 @@ async function compareSupplier(supplier: Supplier, tools: ProviderTool[], trip: 
   ]);
   const pickupBranches = selectBranches(pickups.branches, trip.origin, supplier.id, "pickup", trip);
   const returnBranches = selectBranches(returns.branches, destination, supplier.id, "return", trip);
+  let pickupCandidates = pickupBranches;
+  let returnCandidates = returnBranches;
   // For round trips only shared locations form valid candidate pairs.
-  const shared = pickupBranches.filter((pickup) => returnBranches.some((dropoff) => pickup.id === dropoff.id));
-  const pickupCandidates = oneWay ? pickupBranches : shared;
-  const returnCandidates = oneWay ? returnBranches : returnBranches.filter((dropoff) => shared.some((pickup) => pickup.id === dropoff.id));
+  if (!oneWay) {
+    const returnIds = new Set(returnBranches.map(({ id }) => id));
+    pickupCandidates = pickupBranches.filter(({ id }) => returnIds.has(id));
+    const pickupIds = new Set(pickupCandidates.map(({ id }) => id));
+    returnCandidates = returnBranches.filter(({ id }) => pickupIds.has(id));
+  }
   const limitedPickups = limitBranches(pickupCandidates, budget.limits.branchesPerLeg);
   const limitedReturns = oneWay ? limitBranches(returnCandidates, budget.limits.branchesPerLeg)
     : returnCandidates.filter((dropoff) => limitedPickups.some((pickup) => pickup.id === dropoff.id));
@@ -367,7 +372,7 @@ async function compareSupplier(supplier: Supplier, tools: ProviderTool[], trip: 
   const omitted = {
     pickups: pickupCandidates.filter((branch) => !limitedPickups.includes(branch)).map(candidateSummary),
     returns: returnCandidates.filter((branch) => !limitedReturns.includes(branch)).map(candidateSummary),
-    pairs: (oneWay ? pickupCandidates.length * returnCandidates.length : shared.length) - pairs.length,
+    pairs: (oneWay ? pickupCandidates.length * returnCandidates.length : pickupCandidates.length) - pairs.length,
   };
   const truncated = omitted.pairs > 0;
   const results: Awaited<ReturnType<typeof quotePair>>[] = [];

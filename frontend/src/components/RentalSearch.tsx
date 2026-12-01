@@ -181,6 +181,7 @@ function SearchResults({ result, route }: { result: Comparison; route: string })
   const [limit, setLimit] = useState(12);
   const partial = result.coverage.some(({ status }) => status === "partial" || status === "unavailable" || status === "unverified");
   const available = result.options.length > 0;
+  const confirmedNoCars = result.coverage.some(({ pairs }) => pairs.some(({ status }) => status === "no_cars"));
   return (
     <section className="space-y-4" aria-labelledby="results-title">
       <div>
@@ -193,8 +194,8 @@ function SearchResults({ result, route }: { result: Comparison; route: string })
       {result.environment === "fixture" ? <Banner tone="sample">Synthetic quotes and branch details for an offline comparison.</Banner> : null}
       {partial ? <Banner tone="warning">Some combinations or suppliers could not be fully checked. Review coverage below.</Banner> : null}
       {!result.recommendation && available ? <Banner tone="warning">No offer had enough information to meet the selected preferences and rank.</Banner> : null}
-      {result.coverage.length > 0 && !available && result.coverage.every(({ status }) => status === "no_cars")
-        ? <Banner>Suppliers reported no cars for the checked combinations.</Banner> : null}
+      {!available && confirmedNoCars
+        ? <Banner>Suppliers reported no cars for the combinations they could check.</Banner> : null}
       {available ? <p className="text-[14px] text-muted-foreground">{result.rankingRule}</p> : null}
       {result.options.slice(0, limit).map((option) => <OfferCard key={option.id} option={option} currency={result.currency} />)}
       {limit < result.options.length ? (

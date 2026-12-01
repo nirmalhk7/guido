@@ -18,9 +18,9 @@ function envelope(body) {
   return new Response(`<soap:Envelope xmlns:soap="${soap}" xmlns:v="${vehicle}" xmlns:c="${common}"><soap:Body>${body}</soap:Body></soap:Envelope>`);
 }
 
-function station(vendor, type, market = "SFO") {
+function station(vendor, type, market = "SFO", coordinates = "") {
   return `<v:VehicleLocation><c:VendorLocation ProviderCode="1G" VendorCode="${vendor}" VendorLocationID="01"/>
-    <c:Distance Units="MI" Value="5"/><v:LocationInformation LocationType="${type}" Location="${market}">
+    <c:Distance Units="MI" Value="5"/>${coordinates}<v:LocationInformation LocationType="${type}" Location="${market}">
       <v:Address><c:Street>Synthetic ${type} counter</c:Street><c:City>${market}</c:City></v:Address>
     </v:LocationInformation></v:VehicleLocation>`;
 }
@@ -73,6 +73,29 @@ test("Travelport emits the documented, scoped vehicle location request for each 
   }
 });
 
+test("Travelport keeps valid station coordinates without dropping stations with missing or invalid coordinates", async () => {
+  for (const [fields, expected] of [
+    ['latitude="-90" longitude="+180"', { latitude: -90, longitude: 180 }],
+    ['latitude="0" longitude="-.125E2"', { latitude: 0, longitude: -12.5 }],
+    ['', undefined],
+    ['latitude=" " longitude="1"', undefined],
+    ['latitude="1"', undefined],
+    ['latitude="91" longitude="1"', undefined],
+    ['latitude="1" longitude="-181"', undefined],
+    ['latitude="INF" longitude="0"', undefined],
+    ['latitude="0" longitude="0x10"', undefined],
+  ]) {
+    const coordinates = fields ? `<c:CoordinateLocation ${fields}/>` : "";
+    const adapter = travelportTool("enterprise", settings, account, async () =>
+      envelope(`<v:VehicleLocationRsp>${station("ET", "Airport", "SFO", coordinates)}</v:VehicleLocationRsp>`));
+    const result = await adapter.listBranches({ area: "SFO", at: dates.pickupAt, currency: "USD" }, signal);
+    assert.equal(result.branches.length, 1);
+    assert.deepEqual(result.branches[0].coordinates, expected, fields);
+    assert.equal(result.branches[0].catalogDistanceKm, 8.04672);
+    assert.equal(result.partialReason, undefined);
+  }
+});
+
 test("Travelport sends both exact IDs for one-way Matrix and retains an estimate separately from verified rental charges", async () => {
   const calls = [];
   const adapter = travelportTool("enterprise", settings, account, async (_, request) => {
@@ -119,14 +142,15 @@ test("a Travelport comparison discovers each trip date and leaves the Matrix est
   const adapter = travelportTool("enterprise", { ...settings, markets: {} }, account, async (_, request) => {
     if (request.body.includes("VehicleLocationReq")) {
       catalogs.push(request.body);
-      return envelope(`<v:VehicleLocationRsp>${station("ET", "CityCenterDowntown")}${station("ET", "Airport")}</v:VehicleLocationRsp>`);
+      return envelope(`<v:VehicleLocationRsp>${station("ET", "CityCenterDowntown", "SFO", '<c:CoordinateLocation latitude="1" longitude="0"/>')}
+        ${station("ET", "Airport", "SFO", '<c:CoordinateLocation latitude="0" longitude="-2"/>')}</v:VehicleLocationRsp>`);
     }
     return matrix();
   });
   const result = await compareRentals({
     ...dates,
-    origin: { area: "SFO", candidateBranches: [{ supplier: "enterprise", branchId: quoteInput.pickupId }] },
-    destination: { area: "SFO", candidateBranches: [{ supplier: "enterprise", branchId: quoteInput.returnId }] },
+    origin: { area: "SFO", coordinates: { latitude: 0, longitude: 0 }, candidateBranches: [{ supplier: "enterprise", branchId: quoteInput.pickupId }] },
+    destination: { area: "SFO", coordinates: { latitude: 0, longitude: 0 }, candidateBranches: [{ supplier: "enterprise", branchId: quoteInput.returnId }] },
     preferences: { drivers: 2, driverAge: 24 },
   }, [{ id: "enterprise", name: "Enterprise", limits: { followupRequests: 0 }, tools: [
     { id: "travelport", environment: "live", catalogByDate: true, create: () => adapter },
@@ -137,6 +161,10 @@ test("a Travelport comparison discovers each trip date and leaves the Matrix est
   assert.equal(result.options[0].estimatedTotalCents, null);
   assert.equal(result.options[0].rentalTotalCents, null);
   assert.equal(result.options[0].offer.supplierEstimateCents, 25109);
+  assert.equal(result.options[0].pickup.access.straightLineKm, 111.2);
+  assert.equal(result.options[0].return.access.straightLineKm, 222.4);
+  assert.equal(result.options[0].pickup.access.minutes, null);
+  assert.ok(catalogs.every((request) => !/CoordinateLocation/.test(request)));
   assert.equal(result.options[0].source.id, "travelport");
   assert.ok(Number.isFinite(Date.parse(result.options[0].source.observedAt)));
   assert.equal(result.recommendation, null);

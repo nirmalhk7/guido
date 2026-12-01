@@ -26,6 +26,9 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
     const url = new URL(req.url, "http://localhost");
     calls.push({ path: url.pathname, method: req.method, params: Object.fromEntries(url.searchParams) });
     const respond = (data) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
+    if (url.pathname === "/no-branches") return respond({ branches: [] });
+    if (url.pathname === "/single-branch") return respond({ branches: [branches[0]] });
+    if (url.pathname === "/sold-out") return respond({ status: "no_cars" });
     if (url.pathname === "/catalog") {
       return res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Synthetic catalog</title>
         <script id="guido-data" type="application/json">${JSON.stringify({ branches })}</script>
@@ -149,6 +152,34 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
   await page.getByText("Supplier rules and counter evidence").click();
   await page.getByText("Synthetic display tax", { exact: false }).waitFor();
   await page.getByText("Reported estimate", { exact: true }).waitFor();
+  const noCarsSummary = page.getByRole("status").filter({ hasText: "Suppliers reported no cars" });
+  assert.equal(await noCarsSummary.count(), 0, "Do not show the empty result summary alongside offers");
+
+  await t.test("the empty result summary reflects confirmed no-car results alongside empty branch catalogs", async () => {
+    for (const soldOut of [true, false]) {
+      await writeFile(config, JSON.stringify(["hertz", "avis", "enterprise"].map((id) => ({
+        id, limits: { intervalMs: 0 }, sources: [{
+          id: "chromium", kind: "playwright",
+          catalogUrl: `${stubOrigin}/${soldOut && id === "enterprise" ? "single-branch" : "no-branches"}`,
+          quoteUrl: `${stubOrigin}/sold-out`,
+        }],
+      }))));
+      const [response] = await Promise.all([
+        page.waitForResponse((response) => response.url().endsWith("/api/rental-search")),
+        page.getByRole("button", { name: "Search rental branches" }).click(),
+      ]);
+      assert.equal(response.status(), 200, await response.text());
+      const { options, coverage } = await response.json();
+      assert.deepEqual(options, []);
+      assert.deepEqual(coverage.map(({ status }) => status),
+        ["no_matching_branches", "no_matching_branches", soldOut ? "no_cars" : "no_matching_branches"]);
+      const summary = soldOut ? "Enterprise · No cars for checked combinations" : "Enterprise · No matching branches";
+      await page.getByText(summary, { exact: false }).waitFor();
+      if (soldOut) await noCarsSummary.waitFor({ timeout: 3000 });
+      else assert.equal(await noCarsSummary.count(), 0, "An empty branch catalog does not confirm that cars sold out");
+    }
+  });
+
   await page.getByRole("link", { name: "Audit-trail demo" }).click();
   await page.getByRole("link", { name: "Search rentals" }).waitFor();
   assert.deepEqual(errors, []);
