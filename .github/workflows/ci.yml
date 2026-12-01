@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Typecheck, build, and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix frontend ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build frontend
+        run: npm --prefix frontend run build
+      - name: Render sample emails
+        run: npm --prefix email run render:email
+      - name: Install Playwright Chromium
+        run: npm exec --no -- playwright install --with-deps --only-shell chromium
+      - name: Run offline tests and browser fixture
+        env:
+          GUIDO_TEST_BROWSER: '1'
+        run: npm test
