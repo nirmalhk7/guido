@@ -102,8 +102,7 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
   await page.getByLabel("Pickup city or area").fill("San Mateo");
   await page.getByLabel("Pickup date and time").fill("2030-06-15T10:00");
   await page.getByLabel("Return date and time").fill("2030-06-18T11:00");
-  await page.getByLabel("UTC offset").nth(0).fill("-07:00");
-  await page.getByLabel("UTC offset").nth(1).fill("-07:00");
+  assert.deepEqual(await page.getByLabel("UTC offset").evaluateAll((fields) => fields.map((field) => field.value)), ["", ""]);
   const [response] = await Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/api/rental-search")),
     page.getByRole("button", { name: "Search rental branches" }).click(),
@@ -178,6 +177,23 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
       if (soldOut) await noCarsSummary.waitFor({ timeout: 3000 });
       else assert.equal(await noCarsSummary.count(), 0, "An empty branch catalog does not confirm that cars sold out");
     }
+  });
+
+  await t.test("unverified zones and reversed real chronology block before sending a quote request", async () => {
+    const originalCalls = calls.length;
+    const requests = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/rental-search")) requests.push(request.url());
+    });
+    await page.getByLabel("Return city or area").fill("Boston");
+    await page.getByRole("button", { name: "Search rental branches" }).click();
+    await page.getByText("Return: enter that location’s UTC offset for this date.").waitFor();
+    await page.getByLabel("UTC offset").nth(1).fill("-04:00");
+    await page.getByLabel("Return date and time").fill("2030-06-15T11:00");
+    await page.getByRole("button", { name: "Search rental branches" }).click();
+    await page.getByText("Return must be after pickup.").waitFor();
+    assert.equal(requests.length, 0);
+    assert.equal(calls.length, originalCalls);
   });
 
   await page.getByRole("link", { name: "Audit-trail demo" }).click();

@@ -201,6 +201,66 @@ lookup. Its vehicle tool starts checkout, which is outside the search flow.
 [Hertz travel advisors](https://www.hertz.com/us/en/partners/travel) ·
 [Enterprise GDS guides](https://ta.enterprise.com/)
 
+### Structured HTTPS source
+
+Use the `structured` source when an authorized supplier or licensed pricing
+gateway can attest to the exact ordered station pair and return itemized,
+traveler-specific prices. This protocol is Guido's normalized contract, not a
+direct integration with any unconfigured reseller or consumer booking site.
+
+```json
+{
+  "id": "licensed-prices",
+  "kind": "structured",
+  "catalogUrl": "https://pricing.example.com/car-catalog",
+  "quoteUrl": "https://pricing.example.com/car-quotes",
+  "catalogByDate": true,
+  "bearerEnv": "GUIDO_RENTAL_PRICING_TOKEN"
+}
+```
+
+Both URLs must have the same origin and be controlled by the operator's
+authorized source. Configure the optional bearer in the server's secret
+store, never in a config file or public client. Use HTTPS for production.
+Without a bearer, loopback HTTP can be used for local fixtures. Requests
+are read-only JSON POSTs; neither endpoint can make a booking. Guido does
+not follow redirects and stops using a source for that search after denied
+access or rate limitation.
+
+- The catalog receives `{area, currency, at?, cursor?}` and returns
+  Guido's `{branches, partialReason?, nextCursor?}` catalog. When available,
+  provide defensible travel time and costs in the request currency for
+  `centerToPickup` and `returnToCenter`, independently. These access
+  estimates are not supplier rental fees. Unknown access costs stay unknown.
+- The quote endpoint receives an ordered pair and the actual trip criteria:
+  `pickupId`, `returnId`, `pickupAt`, `returnAt`, `currency`, `driverAge`,
+  `drivers`, and optional `carClass` and `minSeats`. Return
+  `{request, quote}`. The response's `request` **must be confirmed from
+  upstream results or guaranteed by the exact-pair upstream operation**,
+  not blindly copied from Guido's input. The regular `quote` variant is
+  `available`, `no_cars`, or `unavailable`. Return `no_cars` only if the
+  authorized source checked this exact pair and criteria; absence from a
+  regional, capped or incomplete search does not prove it.
+- Each available offer needs a source `providerReference`, `quotedAt`,
+  and matching currency. A complete offer must report each mandatory charge
+  category and a `supplierEstimateCents` that reconciles to the charge sum.
+  Use zero only for a source-confirmed nonapplicable fee and `"included"`
+  only when the source explicitly confirms the fee is in another amount.
+  Leave unknown amounts null and disclose any conditions; do not present
+  restricted, expired or membership-only fares as comparable public rates.
+  Guido rejects missing or inconsistent quote evidence and leaves
+  incomplete or stale quotes unranked. Authenticated endpoint URLs and
+  upstream signed links are not published.
+
+Run the offline comparison acceptance test with
+`node --test test/rental-structured.test.mjs`. It uses the actual standalone
+HTTP entry point with separate synthetic sources for Avis, Hertz, and
+Enterprise. This is not evidence of live inventory, agreement or entitlement.
+Before announcing coverage, configure an authorized source and reconcile a
+real pilot quote per brand in each of the two one-way directions and on a
+same-station route, with bookings disabled. Retain exact station and quote
+references, dates, mandatory costs, and which branches remained unchecked.
+
 ### Playwright source
 
 For an authorized browser feed, use a source with `kind: "playwright"`,

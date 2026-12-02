@@ -6,6 +6,7 @@ import { Logo } from "@/components/Logo";
 import { Card, CardBody } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { dateTime, money } from "@/lib/format";
+import { rentalLocalTime, usesBayAreaTime } from "@/lib/rental-time";
 
 const field = "min-h-11 w-full rounded-md border bg-card px-3 py-2 text-[16px] text-foreground";
 const disclosure = "cursor-pointer font-medium text-primary";
@@ -33,11 +34,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block space-y-1 text-[14px] font-medium"><span>{label}</span>{children}</label>;
 }
 
-function dateWithOffset(date: string, offset: string) {
-  return date.length === 16 ? `${date}:00${offset}` : `${date}${offset}`;
-}
-
 export function RentalSearch() {
+  const [pickupArea, setPickupArea] = useState("");
+  const [returnArea, setReturnArea] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ data: Comparison; route: string } | null>(null);
@@ -76,18 +75,24 @@ export function RentalSearch() {
     const longitude = get("longitude");
     const maxTotal = get("budget");
     const minSeats = get("minSeats");
+    setResult(null);
     if (Boolean(latitude) !== Boolean(longitude)) {
       setError("Enter both latitude and longitude to compare distance from your pickup origin.");
       return;
     }
+    const pickupAt = rentalLocalTime(get("pickup"), origin, get("pickupOffset"));
+    const returnAt = rentalLocalTime(get("return"), destination || origin, get("returnOffset"));
+    if ("error" in pickupAt) return setError(`Pickup: ${pickupAt.error}`);
+    if ("error" in returnAt) return setError(`Return: ${returnAt.error}`);
+    if (Date.parse(returnAt.date) <= Date.parse(pickupAt.date)) return setError("Return must be after pickup.");
     const trip = {
       origin: {
         area: origin,
         coordinates: latitude && longitude ? { latitude: Number(latitude), longitude: Number(longitude) } : undefined,
       },
       destination: destination ? { area: destination } : undefined,
-      pickupAt: dateWithOffset(get("pickup"), get("pickupOffset")),
-      returnAt: dateWithOffset(get("return"), get("returnOffset")),
+      pickupAt: pickupAt.date,
+      returnAt: returnAt.date,
       preferences: {
         priority: get("priority"),
         oneWay: inputs.has("oneWay"),
@@ -117,19 +122,28 @@ export function RentalSearch() {
         <CardBody>
           <form onSubmit={submit} className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Pickup city or area"><input className={field} name="origin" required maxLength={160} placeholder="City or area" /></Field>
-              <Field label="Return city or area"><input className={field} name="destination" maxLength={160} placeholder="Same as pickup if blank" /></Field>
-              {(["pickup", "return"] as const).map((leg) => (
-                <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2" key={leg}>
-                  <Field label={leg === "pickup" ? "Pickup date and time" : "Return date and time"}>
-                    <input className={field} name={leg} type="datetime-local" required />
-                  </Field>
-                  <Field label="UTC offset">
-                    <input className={field} name={`${leg}Offset`} required defaultValue="Z" pattern="Z|[+\-][0-9]{2}:[0-9]{2}"
-                      title="Enter Z for UTC or an offset such as -06:00 for this branch’s local time." />
-                  </Field>
-                </div>
-              ))}
+              <Field label="Pickup city or area"><input className={field} name="origin" required maxLength={160} placeholder="City or area" value={pickupArea} onChange={(event) => setPickupArea(event.target.value)} /></Field>
+              <Field label="Return city or area"><input className={field} name="destination" maxLength={160} placeholder="Same as pickup if blank" value={returnArea} onChange={(event) => setReturnArea(event.target.value)} /></Field>
+              {(["pickup", "return"] as const).map((leg) => {
+                const label = leg === "pickup" ? "Pickup" : "Return";
+                const area = leg === "pickup" ? pickupArea : returnArea.trim() || pickupArea;
+                const inPacific = usesBayAreaTime(area);
+                return (
+                  <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2" key={leg}>
+                    <Field label={label + " date and time"}>
+                      <input className={field} name={leg} type="datetime-local" required />
+                    </Field>
+                    <Field label="UTC offset">
+                      <input className={field} name={leg + "Offset"} placeholder={inPacific ? "Auto" : "±HH:MM"}
+                        aria-describedby={leg + "-zone-help"} />
+                    </Field>
+                    <p id={leg + "-zone-help"} className="col-span-2 text-[13px] text-muted-foreground">
+                      {inPacific ? "Pacific time (Bay Area), adjusted for daylight saving."
+                        : "For other areas, enter the local UTC offset on that date, or Z for UTC."}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Rank by">

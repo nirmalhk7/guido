@@ -5,12 +5,18 @@ import { z } from "zod";
 import { supplierLimitsSchema, ToolReadError, type Environment, type Supplier, type Tool } from "./contracts.ts";
 import { fixtureTool } from "./fixture.ts";
 import { playwrightTool, publicReadUrl } from "./playwright.ts";
+import { structuredTool } from "./providers/structured.ts";
 import { travelportTool } from "./providers/travelport.ts";
 
 const brands = { hertz: "Hertz", avis: "Avis", enterprise: "Enterprise" } as const;
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 const source = z.discriminatedUnion("kind", [
   z.strictObject({ id, kind: z.literal("playwright"), catalogUrl: z.string(), quoteUrl: z.string() }),
+  z.strictObject({
+    id, kind: z.literal("structured"), catalogUrl: z.string(), quoteUrl: z.string(),
+    catalogByDate: z.boolean().optional(),
+    bearerEnv: z.string().regex(/^GUIDO_RENTAL_[A-Z][A-Z0-9_]*_TOKEN$/).optional(),
+  }),
   z.strictObject({
     id, kind: z.literal("travelport"),
     region: z.enum(["americas", "emea", "apac"]),
@@ -70,6 +76,13 @@ export async function loadSuppliers(environment: Environment, filename = process
             password: process.env.GUIDO_TRAVELPORT_PASSWORD,
             targetBranch: process.env.GUIDO_TRAVELPORT_TARGET_BRANCH,
           }) };
+        }
+        if (source.kind === "structured") {
+          return { id: source.id, environment, catalogByDate: source.catalogByDate, create: () => {
+            const bearer = source.bearerEnv ? process.env[source.bearerEnv]?.trim() : undefined;
+            if (source.bearerEnv && !bearer) throw new ToolReadError("The configured pricing source token is unavailable.", true);
+            return structuredTool({ ...source, bearer });
+          } };
         }
         if (source.kind === "playwright") {
           publicReadUrl(source.catalogUrl);
