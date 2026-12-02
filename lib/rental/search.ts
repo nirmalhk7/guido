@@ -83,6 +83,38 @@ function limitBranches<T extends { kind: Branch["kind"] }>(branches: T[], maxBra
   return top;
 }
 
+type BranchPair = { pickup: EvaluatedBranch; dropoff: EvaluatedBranch };
+const branchSummary = ({ id, name }: Branch) => ({ id, name });
+
+function planBranchPairs(
+  pickupCandidates: EvaluatedBranch[], returnCandidates: EvaluatedBranch[], oneWay: boolean, maxBranches: number,
+) {
+  let matchingPickups = pickupCandidates;
+  let matchingReturns = returnCandidates;
+  if (!oneWay) {
+    const returnIds = new Set(returnCandidates.map(({ id }) => id));
+    matchingPickups = pickupCandidates.filter(({ id }) => returnIds.has(id));
+    const pickupIds = new Set(matchingPickups.map(({ id }) => id));
+    matchingReturns = returnCandidates.filter(({ id }) => pickupIds.has(id));
+  }
+  const selectedPickups = limitBranches(matchingPickups, maxBranches);
+  const selectedReturns = oneWay ? limitBranches(matchingReturns, maxBranches)
+    : matchingReturns.filter(({ id }) => selectedPickups.some((pickup) => pickup.id === id));
+  const pairs: BranchPair[] = selectedPickups.flatMap((pickup, pickupIndex) => selectedReturns
+    .map((dropoff, returnIndex) => ({ pickup, dropoff, rankSum: pickupIndex + returnIndex }))
+    .filter(({ dropoff }) => oneWay || pickup.id === dropoff.id))
+    .sort((a, b) => a.rankSum - b.rankSum);
+  const possiblePairs = oneWay ? matchingPickups.length * matchingReturns.length : matchingPickups.length;
+  return {
+    pairs,
+    omitted: {
+      pickups: matchingPickups.filter((branch) => !selectedPickups.includes(branch)).map(branchSummary),
+      returns: matchingReturns.filter((branch) => !selectedReturns.includes(branch)).map(branchSummary),
+      pairs: possiblePairs - pairs.length,
+    },
+  };
+}
+
 function attempt(supplierId: string, tool: ProviderTool, operation: Attempt["operation"]): Attempt {
   return {
     supplierId, source: tool.id, environment: tool.environment, operation,
@@ -349,31 +381,10 @@ async function compareSupplier(supplier: Supplier, tools: ProviderTool[], trip: 
     sharedCatalog ? pickupCatalog : discover(supplier.id, tools, { area: destination.area, currency, at: trip.returnAt },
       ["return"], budget, signal),
   ]);
-  const pickupBranches = selectBranches(pickups.branches, trip.origin, supplier.id, "pickup", trip);
-  const returnBranches = selectBranches(returns.branches, destination, supplier.id, "return", trip);
-  let pickupCandidates = pickupBranches;
-  let returnCandidates = returnBranches;
-  // For round trips only shared locations form valid candidate pairs.
-  if (!oneWay) {
-    const returnIds = new Set(returnBranches.map(({ id }) => id));
-    pickupCandidates = pickupBranches.filter(({ id }) => returnIds.has(id));
-    const pickupIds = new Set(pickupCandidates.map(({ id }) => id));
-    returnCandidates = returnBranches.filter(({ id }) => pickupIds.has(id));
-  }
-  const limitedPickups = limitBranches(pickupCandidates, budget.limits.branchesPerLeg);
-  const limitedReturns = oneWay ? limitBranches(returnCandidates, budget.limits.branchesPerLeg)
-    : returnCandidates.filter((dropoff) => limitedPickups.some((pickup) => pickup.id === dropoff.id));
-  const pairs = limitedPickups.flatMap((pickup, i) => limitedReturns
-    .map((dropoff, j) => ({ pickup, dropoff, order: i + j }))
-    .filter(({ dropoff }) => oneWay || pickup.id === dropoff.id))
-    .sort((a, b) => a.order - b.order);
+  const pickupCandidates = selectBranches(pickups.branches, trip.origin, supplier.id, "pickup", trip);
+  const returnCandidates = selectBranches(returns.branches, destination, supplier.id, "return", trip);
+  const { pairs, omitted } = planBranchPairs(pickupCandidates, returnCandidates, oneWay, budget.limits.branchesPerLeg);
   const attempts = sharedCatalog ? pickups.attempts : [...pickups.attempts, ...returns.attempts];
-  const candidateSummary = ({ id, name }: Branch) => ({ id, name });
-  const omitted = {
-    pickups: pickupCandidates.filter((branch) => !limitedPickups.includes(branch)).map(candidateSummary),
-    returns: returnCandidates.filter((branch) => !limitedReturns.includes(branch)).map(candidateSummary),
-    pairs: (oneWay ? pickupCandidates.length * returnCandidates.length : pickupCandidates.length) - pairs.length,
-  };
   const truncated = omitted.pairs > 0;
   const results: Awaited<ReturnType<typeof quotePair>>[] = [];
   for (let index = 0; index < pairs.length && !signal.aborted && budget.quotesStarted < budget.limits.quoteRequests; index += maxConcurrentQuotes) {
@@ -397,7 +408,7 @@ async function compareSupplier(supplier: Supplier, tools: ProviderTool[], trip: 
     attempts: [...attempts, ...results.flatMap((result) => result.attempts), ...supplementAttempts],
     coverage: {
       supplierId: supplier.id, supplier: supplier.name, status,
-      pickupCandidates: pickupBranches.length, returnCandidates: returnBranches.length,
+      pickupCandidates: pickupCandidates.length, returnCandidates: returnCandidates.length,
       pairsPlanned: pairs.length, pairsChecked, quotesAttempted: budget.quotesStarted, followupsAttempted: budget.followupsStarted, truncated, omitted,
       limits: budget.limits,
       discovery: {
@@ -405,7 +416,7 @@ async function compareSupplier(supplier: Supplier, tools: ProviderTool[], trip: 
         return: { state: returns.state, pagesAttempted: returns.pages },
       },
       pairs: pairs.map(({ pickup, dropoff }, index) => ({
-        pickup: candidateSummary(pickup), return: candidateSummary(dropoff),
+        pickup: branchSummary(pickup), return: branchSummary(dropoff),
         status: results[index]?.outcome ?? "untried" as const,
         reason: results[index] ? results[index].reason : untriedReason(budget, signal),
       })),

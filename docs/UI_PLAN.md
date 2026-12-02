@@ -1,10 +1,8 @@
 # Audit-trail page: UI plan
 
-Status: **Phase 2: steps 1–4 built** on `rashmi/audit-ui` (see `frontend/README.md`
-to run it; add `?demo=1` to preview every state). Decisions made: wording-only
-keys may be added to `contracts/display_fields.json` (no data fields change),
-and the Figma takeaways are confirmed below. Open questions 2–4 in §5 use my
-proposed defaults until Rashmi says otherwise.
+See the [frontend setup](../frontend/README.md) to run the demo. The plan permits
+wording-only keys in `contracts/display_fields.json` without changing data fields.
+Questions 2–4 in §5 record the proposed defaults from the planning phase.
 
 The page shows one trip result (see `contracts/`): answer first, then a short
 reason, then an expandable "How I decided". People open it from an email link,
@@ -79,10 +77,6 @@ in the address, that loads variations of the sample so each state can be shown.
 
 ## 4. Proposed stack
 
-**What the teammate's repo has:** no web UI at all. `main` (latest: "run Guido on
-Guild") is a Node/TypeScript agent with no React, no HTML pages and no CSS framework.
-Per your default, since nothing exists:
-
 - **React + Vite + TypeScript + Tailwind CSS + shadcn/ui**, in its own `frontend/` folder
   with its own `package.json`, so it never touches the backend's dependencies.
 - shadcn parts to use: Toggle Group (the segmented control), Card, Badge,
@@ -122,22 +116,3 @@ Per your default, since nothing exists:
 5. **Figma takeaways.** Confirm the table in §1, since there were no notes on the images.
 6. **Hosting.** People open it from an email link, so it must eventually be online
    (Vercel, Guild, etc.). Out of scope now; it runs on your computer for building.
-7. **Branch is behind `main`.** Your teammate added commits to `main`. The
-   `frontend/` folder won't conflict with them, so no action is needed now.
-
----
-
-## 6. Build order (Phase 2, after "go")
-
-Each step ends with: how to view it, commit to `rashmi/audit-ui`, push. Never merge.
-
-| Step | What | Done when |
-|---|---|---|
-| **1** | Set up `frontend/` + **results screen**: banners, trip summary, priority selector, Recommended card with source badge and price breakdown, "Also a good option", "Doesn't fit your trip", coverage line | Switching priority moves "Recommended" (Co A → Co B) with the sample data |
-| **2** | **"How I decided"**: collapsed mini-timeline → full timeline, ranking sentence follows the priority, optional comparison table | Steps expand; the ranking step text changes with the priority |
-| **3** | **States + empty states**: loading reveal, partial, slow, stale, unavailable, outdated, nothing fits, no cars, retry form, email instruction, `?demo=1` switcher | Each state can be shown from the switcher |
-| **4** | **Confirmation + hand-off**: review summary → approve → checkout link or simulated booking → approved record in the timeline | Approving adds the "You approved" step; no card fields anywhere |
-
-**If time runs short** (deadline 4:30 PM), the smaller version is: steps 1, 2 and
-4 fully done, and step 3 limited to **unavailable, nothing fits, partial and
-loading**, skipping stale, outdated and slow.
