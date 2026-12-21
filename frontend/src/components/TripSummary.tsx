@@ -18,7 +18,7 @@ export function TripSummary({ trip }: { trip: TripRequest }) {
     <Card>
       <CardBody className="space-y-4">
         <h2 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{t.heading}</h2>
-        <ul className="space-y-3 text-[16px]">
+        <ul className="grid gap-x-5 gap-y-3 text-[16px] sm:grid-cols-2">
           <Fact icon={<CalendarDays aria-hidden />}>
             {dateTime(trip.pickup_datetime)} <span aria-hidden>→</span>
             <span className="sr-only"> to </span> {dateTime(trip.return_datetime)}

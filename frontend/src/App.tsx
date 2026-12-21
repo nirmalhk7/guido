@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RankingPriority, TripRequest, TripResult } from "@/lib/contract";
-import { copy } from "@/lib/copy";
+import { copy, fill } from "@/lib/copy";
 import { isStale, pageKind, rankOptions } from "@/lib/rank";
-import { cn } from "@/lib/utils";
+import { money } from "@/lib/format";
 import { Banner } from "@/components/Banner";
 import { Logo } from "@/components/Logo";
 import { TripSummary } from "@/components/TripSummary";
@@ -87,11 +87,16 @@ function Page({ input }: { input: PageInput }) {
     setChanges((c) => [...c, { priority: p, at: localNow(result) }]);
   };
 
+  const scrollToTop = () => window.scrollTo({
+    top: 0,
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+
   const retry = (_trip: TripRequest) => {
     // The backend will run the new search; for now we only mark these results as outdated.
     setOutdated(true);
     setSearchingAgain(true);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    scrollToTop();
   };
 
   const env = result.data_source.environment;
@@ -99,13 +104,16 @@ function Page({ input }: { input: PageInput }) {
   const anyStale = ranked.some((o) => o.status !== "not_a_fit" && isStale(o.source.captured_at, now));
 
   return (
-    <div className="mx-auto max-w-[640px] space-y-6 px-4 pb-28 pt-6 sm:pt-10">
+    <main className="mx-auto max-w-[640px] space-y-6 px-4 pb-28 pt-6 sm:pt-10">
       <header className="space-y-5 px-1">
         <div className="flex items-center justify-between gap-4">
           <Logo size="md" />
-          <a className="text-[14px] text-primary hover:underline" href="/search">Search rentals</a>
+          <a className="inline-flex min-h-11 items-center text-[14px] text-primary underline-offset-4 hover:underline" href="/search">Search rentals</a>
         </div>
-        <h1 className="text-[28px] font-bold leading-tight tracking-tight sm:text-[34px]">{copy.page.title}</h1>
+        <div className="space-y-1.5">
+          <h1 className="text-[28px] font-bold leading-tight tracking-tight sm:text-[34px]">{copy.page.title}</h1>
+          {env === "fixture" && <p className="text-[14px] text-muted-foreground">{copy.environment_labels.fixture}</p>}
+        </div>
       </header>
 
       <div className="space-y-2 empty:hidden">
@@ -123,7 +131,7 @@ function Page({ input }: { input: PageInput }) {
         {anyStale && !loading && <Banner tone="warning">{copy.freshness.stale_banner}</Banner>}
       </div>
 
-      <div className={cn("space-y-6 transition-opacity", outdated && "opacity-60")} aria-disabled={outdated || undefined}>
+      <div className="space-y-6">
         <TripSummary trip={result.trip_request} />
 
         {loading ? (
@@ -131,6 +139,13 @@ function Page({ input }: { input: PageInput }) {
         ) : kind === "results" ? (
           <div className="animate-fade-up space-y-6">
             <PrioritySelector value={priority} onChange={changePriority} />
+            <p role="status" className="sr-only">
+              {changes.length > 0 && recommended && fill(copy.priority_selector.recommendation_announcement, {
+                brand: recommended.brand,
+                car_class: recommended.car_class,
+                total: money(recommended.total_trip_cost),
+              })}
+            </p>
             <Results result={result} ranked={ranked} priority={priority} now={now} pending={pending} />
             {bookingOption && (
               <Confirmation
@@ -139,7 +154,7 @@ function Page({ input }: { input: PageInput }) {
                 approvedAt={approval?.at ?? null}
                 disabled={outdated}
                 onApprove={() => setApproval({ optionId: bookingOption.option_id, at: localNow(result), here: true })}
-                onChange={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                onChange={scrollToTop}
               />
             )}
             <HowIDecided steps={steps} ranked={ranked} />
@@ -151,7 +166,7 @@ function Page({ input }: { input: PageInput }) {
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

@@ -94,8 +94,15 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${baseUrl}/search`);
   await page.getByRole("heading", { name: "Compare rental car branches" }).waitFor();
-  await page.getByRole("button", { name: "Try sample trip" }).click();
-  await page.getByRole("heading", { name: "San Mateo, Belmont and SFO" }).waitFor();
+  const sampleButton = page.getByRole("button", { name: "Try sample trip" });
+  await sampleButton.focus();
+  await page.keyboard.press("Enter");
+  const sampleHeading = page.getByRole("heading", { name: "San Mateo, Belmont and SFO" });
+  await sampleHeading.waitFor();
+  await page.waitForFunction(() => {
+    const heading = document.getElementById("results-title");
+    return heading === document.activeElement && heading.getBoundingClientRect().top < window.innerHeight / 2;
+  });
   await page.getByText("Recommended among checked offers").waitFor();
   assert.equal(calls.length, 0, "Offline fixtures must not contact the configured provider");
 

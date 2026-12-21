@@ -254,7 +254,8 @@
   },
 
   "priority_selector": {
-    "group_label": "Rank options by what matters most"
+    "group_label": "Rank options by what matters most",
+    "recommendation_announcement": "Recommended: {brand}, {car_class}, {total} total"
   },
 
   "option_card": {

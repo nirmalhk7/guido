@@ -17,10 +17,10 @@ const toneIcon: Record<Tone, ReactNode> = {
 };
 
 /** A calm full-width notice. Icon + text, never color alone. */
-export function Banner({ tone = "info", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+export function Banner({ tone = "info", children, className, announce = true }: { tone?: Tone; children: ReactNode; className?: string; announce?: boolean }) {
   return (
     <div
-      role="status"
+      role={announce ? "status" : undefined}
       className={cn("flex items-start gap-3 rounded-lg px-4 py-3 text-[15px] leading-snug [&_svg]:mt-0.5 [&_svg]:size-5 [&_svg]:shrink-0", toneStyles[tone], className)}
     >
       {toneIcon[tone]}
