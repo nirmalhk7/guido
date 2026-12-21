@@ -6,7 +6,7 @@ import singlestore from "singlestore-nodejs/promise";
 const route = new URL("../api/gmail.ts", import.meta.url);
 const guideId = "6c1f2a9e-3b4d-4e8f-9a7b-1c2d3e4f5a6b";
 
-async function setup(t, probability, loseSendAcknowledgement = false) {
+async function setup(t, probability, { loseSendAcknowledgement = false, includeNewDraft = false } = {}) {
   const original = process.env;
   process.env = { ...original,
     CRON_SECRET: "cron-secret", GMAIL_CLIENT_ID: "google-client",
@@ -60,17 +60,20 @@ async function setup(t, probability, loseSendAcknowledgement = false) {
         history: [{ id: "101", messagesAdded: [
           { message: { id: "m1", threadId: "t1" } },
           { message: { id: "m2", threadId: "t1" } },
+          ...(includeNewDraft ? [{ message: { id: "draft", threadId: "t1" } }] : []),
         ] }],
       } : { historyId: "102" });
     }
     if (url.pathname.endsWith("/threads/t1")) return Response.json({ id: "t1", messages: [
       gmail("m1", "We are flying to SFO December 8.", ["INBOX"]),
       gmail("m2", "Then we need to drive to Yosemite and return December 11.", ["INBOX"]),
+      ...(includeNewDraft ? [gmail("draft", "Unsent draft text", ["DRAFT"])] : []),
     ] });
     if (url.hostname === "api.superlinked.com") {
       const { state } = await request.json();
       assert.match(state, /flying to SFO/);
       assert.match(state, /drive to Yosemite/);
+      assert.doesNotMatch(state, /Unsent draft text/);
       return Response.json({ answers: {
         rental_needed: { type: "choice", probabilities: { "rental car wanted": probability, "no rental request": 1 - probability } },
         road_trip_detected: { type: "noul", noul: 0.9 },
@@ -160,10 +163,18 @@ test("Gmail scores at 50% never reach Statsig, Guild, or AgentMail", async (t) =
 });
 
 test("a lost AgentMail acknowledgement leaves Gmail retryable and reuses the sent result", async (t) => {
-  const { scan, calls } = await setup(t, 0.92, true);
+  const { scan, calls } = await setup(t, 0.92, { loseSendAcknowledgement: true });
   assert.equal((await scan()).status, 204);
   assert.equal((await scan()).status, 502);
   assert.equal((await scan()).status, 204);
   assert.equal(calls.filter(({ url }) => url.endsWith("/messages/send")).length, 1);
   assert.equal(calls.filter(({ url, method }) => url.includes("api.guild.ai") && method === "POST").length, 1);
+});
+
+test("Gmail processes a new rental request when a newer draft appears in the same history change", async (t) => {
+  const { scan, calls } = await setup(t, 0.92, { includeNewDraft: true });
+  assert.equal((await scan()).status, 204);
+  assert.equal((await scan()).status, 204);
+  assert.equal((await scan()).status, 204);
+  assert.equal(calls.filter(({ url }) => url.endsWith("/messages/send")).length, 1);
 });

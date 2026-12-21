@@ -146,17 +146,17 @@ export async function scanGmailTrips() {
     return observeAgentRun("gmail", async (trace) => {
       const result = await trace.span("gmail.thread_read", () => gmail<{ messages?: GmailMessage[] }>(`threads/${thread}?format=full`));
       const messages = result?.messages ?? [];
-      for (const message of messages) {
-        if (messageIds.has(message.id) && isRelevant(message, inbox) && !message.labelIds?.includes("SENT")) {
-          trace.mark("email.received");
-        }
+      let index = -1;
+      for (const [position, message] of messages.entries()) {
+        if (!messageIds.has(message.id) || !isRelevant(message, inbox)) continue;
+        index = position;
+        if (!message.labelIds?.includes("SENT")) trace.mark("email.received");
       }
-      const messageId = [...messageIds].at(-1);
-      const index = messages.findIndex(({ id }) => id === messageId);
-      if (index < 0 || !isRelevant(messages[index], inbox)) {
+      if (index < 0) {
         trace.finish("skipped");
         return;
       }
+      const messageId = messages[index].id;
       const recent = messages.slice(0, index + 1).filter((message) => isRelevant(message, inbox)).slice(-5);
       const email = {
         subject: header(messages[index], "subject"),

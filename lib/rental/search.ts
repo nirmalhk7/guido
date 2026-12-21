@@ -278,7 +278,7 @@ async function quotePair(
         }
         row.outcome = complete ? "complete" : "partial";
         if (!complete) row.reason = quote.partialReason ?? staleReason ?? "Some required charges or quotes meeting the requested vehicle and currency criteria were unavailable.";
-        if (!quote.partialReason && [...options.values()].every((option) => quoteCoverage(option, input) === chargeKeys.length)) {
+        if (complete && [...options.values()].every((option) => quoteCoverage(option, input) === chargeKeys.length)) {
           outcome = "complete";
           break;
         }
