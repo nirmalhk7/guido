@@ -166,6 +166,26 @@ test("fails over per supplier and branch pair without combining fee evidence or 
   assert.doesNotMatch(JSON.stringify(result), /private implementation detail|sample/);
 });
 
+test("a fallback with insufficient quote evidence cannot mark a partial pair complete", async () => {
+  const primary = tool("limited-quote", { async quote() {
+    return { ...quote(), partialReason: "Only part of the quote inventory was returned." };
+  } });
+  const alternate = tool("missing-fee", { async quote() {
+    return quote({ ...completeCharges, oneWay: null });
+  } });
+  const partial = await compareRentals(onePair, [supplier([primary, alternate])], "live");
+  assert.equal(partial.coverage[0].status, "partial");
+  assert.equal(partial.coverage[0].pairs[0].status, "partial");
+  assert.equal(partial.options[0].source.id, "limited-quote");
+  assert.equal(partial.options[0].rank, 1);
+
+  const complete = await compareRentals(onePair, [supplier([primary, alternate, tool("complete")])], "live");
+  assert.deepEqual(complete.attempts.filter(({ operation }) => operation === "quote").map(({ outcome }) => outcome),
+    ["partial", "partial", "complete"]);
+  assert.equal(complete.coverage[0].pairs[0].status, "complete");
+  assert.equal(complete.coverage[0].status, "complete");
+});
+
 test("unavailable, invalid data, cancellation, and confirmed empty inventory have distinct outcomes", async () => {
   for (const [expected, implementation] of [
     ["unavailable", { async quote() { return { status: "unavailable", reason: "Supplier blocked the request." }; } }],
