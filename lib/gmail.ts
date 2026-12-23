@@ -47,6 +47,10 @@ function isRelevant(message: GmailMessage, agentInbox: string) {
   return mailbox !== agentInbox && !labels.some((label) => ["TRASH", "SPAM", "DRAFT"].includes(label));
 }
 
+function newlyRelevantMessages(messages: GmailMessage[], ids: Set<string>, inbox: string) {
+  return messages.filter((message) => ids.has(message.id) && isRelevant(message, inbox));
+}
+
 function setting(name: string) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing Gmail workflow setting: ${name}.`);
@@ -146,17 +150,17 @@ export async function scanGmailTrips() {
     return observeAgentRun("gmail", async (trace) => {
       const result = await trace.span("gmail.thread_read", () => gmail<{ messages?: GmailMessage[] }>(`threads/${thread}?format=full`));
       const messages = result?.messages ?? [];
-      let index = -1;
-      for (const [position, message] of messages.entries()) {
-        if (!messageIds.has(message.id) || !isRelevant(message, inbox)) continue;
-        index = position;
+      const relevant = newlyRelevantMessages(messages, messageIds, inbox);
+      for (const message of relevant) {
         if (!message.labelIds?.includes("SENT")) trace.mark("email.received");
       }
-      if (index < 0) {
+      const selected = relevant.at(-1);
+      if (!selected) {
         trace.finish("skipped");
         return;
       }
-      const messageId = messages[index].id;
+      const index = messages.indexOf(selected);
+      const messageId = selected.id;
       const recent = messages.slice(0, index + 1).filter((message) => isRelevant(message, inbox)).slice(-5);
       const email = {
         subject: header(messages[index], "subject"),

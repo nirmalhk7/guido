@@ -6,6 +6,20 @@ import singlestore from "singlestore-nodejs/promise";
 const route = new URL("../api/gmail.ts", import.meta.url);
 const guideId = "6c1f2a9e-3b4d-4e8f-9a7b-1c2d3e4f5a6b";
 
+function addedMessages(includeDraft) {
+  const ids = includeDraft ? ["m1", "m2", "draft"] : ["m1", "m2"];
+  return ids.map((id) => ({ message: { id, threadId: "t1" } }));
+}
+
+function threadMessages(includeDraft) {
+  const messages = [
+    gmail("m1", "We are flying to SFO December 8.", ["INBOX"]),
+    gmail("m2", "Then we need to drive to Yosemite and return December 11.", ["INBOX"]),
+  ];
+  if (includeDraft) messages.push(gmail("draft", "Unsent draft text", ["DRAFT"]));
+  return messages;
+}
+
 async function setup(t, probability, { loseSendAcknowledgement = false, includeNewDraft = false } = {}) {
   const original = process.env;
   process.env = { ...original,
@@ -57,18 +71,10 @@ async function setup(t, probability, { loseSendAcknowledgement = false, includeN
       assert.match(starting, /^(100|102)$/);
       return Response.json(starting === "100" ? {
         historyId: "102",
-        history: [{ id: "101", messagesAdded: [
-          { message: { id: "m1", threadId: "t1" } },
-          { message: { id: "m2", threadId: "t1" } },
-          ...(includeNewDraft ? [{ message: { id: "draft", threadId: "t1" } }] : []),
-        ] }],
+        history: [{ id: "101", messagesAdded: addedMessages(includeNewDraft) }],
       } : { historyId: "102" });
     }
-    if (url.pathname.endsWith("/threads/t1")) return Response.json({ id: "t1", messages: [
-      gmail("m1", "We are flying to SFO December 8.", ["INBOX"]),
-      gmail("m2", "Then we need to drive to Yosemite and return December 11.", ["INBOX"]),
-      ...(includeNewDraft ? [gmail("draft", "Unsent draft text", ["DRAFT"])] : []),
-    ] });
+    if (url.pathname.endsWith("/threads/t1")) return Response.json({ id: "t1", messages: threadMessages(includeNewDraft) });
     if (url.hostname === "api.superlinked.com") {
       const { state } = await request.json();
       assert.match(state, /flying to SFO/);
