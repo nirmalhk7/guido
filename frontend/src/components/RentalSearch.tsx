@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type Ref, type ReactNode } from "react";
 import type { Comparison } from "../../../lib/rental/search";
 import sampleTrip from "../../../examples/rental-trip.json";
 import { Banner } from "@/components/Banner";
@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { dateTime, money } from "@/lib/format";
 import { rentalLocalTime, usesBayAreaTime } from "@/lib/rental-time";
 
-const field = "min-h-11 w-full rounded-md border bg-card px-3 py-2 text-[16px] text-foreground";
-const disclosure = "cursor-pointer font-medium text-primary";
+const field = "min-h-11 w-full min-w-0 rounded-md border bg-card px-3 py-2 text-[16px] text-foreground";
+const disclosure = "min-h-11 cursor-pointer py-2.5 font-medium text-primary underline-offset-4 hover:underline";
 const chargeLabels = {
   base: "Base rental", taxes: "Taxes", airport: "Airport fees", oneWay: "One-way fee",
   youngDriver: "Young driver fee", additionalDriver: "Additional driver fee", otherMandatory: "Other mandatory charges",
@@ -31,7 +31,7 @@ const attemptLabels = {
 };
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="block space-y-1 text-[14px] font-medium"><span>{label}</span>{children}</label>;
+  return <label className="block min-w-0 space-y-1 text-[14px] font-medium"><span>{label}</span>{children}</label>;
 }
 
 export function RentalSearch() {
@@ -41,7 +41,19 @@ export function RentalSearch() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ data: Comparison; route: string } | null>(null);
 
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const searchActions = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (result && (focused === document.body || searchActions.current?.contains(focused))) {
+      resultsHeading.current?.focus({ preventScroll: true });
+      resultsHeading.current?.scrollIntoView({ block: "start" });
+    }
+  }, [result]);
+
   async function search(trip: typeof sampleTrip | Record<string, unknown>, environment: "live" | "fixture", route: string) {
+    if (pending) return;
     setPending(true);
     setError(null);
     setResult(null);
@@ -67,6 +79,7 @@ export function RentalSearch() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const inputs = new FormData(event.currentTarget);
     const get = (name: string) => String(inputs.get(name) ?? "").trim();
     const origin = get("origin");
@@ -112,36 +125,53 @@ export function RentalSearch() {
     <main className="mx-auto max-w-[900px] space-y-6 px-4 pb-16 pt-6 sm:px-8 sm:pt-10">
       <header className="flex items-center justify-between gap-4">
         <Logo />
-        <a className="text-[14px] text-primary hover:underline" href="/?demo">Audit-trail demo</a>
+        <a className="inline-flex min-h-11 items-center text-[14px] text-primary underline-offset-4 hover:underline" href="/?demo">Audit-trail demo</a>
       </header>
       <section aria-labelledby="search-title" className="space-y-3">
-        <h1 id="search-title" className="text-[32px] font-bold leading-tight tracking-tight sm:text-[42px]">Compare rental car branches</h1>
+        <h1 id="search-title" className="max-w-[22ch] text-balance text-[32px] font-bold leading-tight tracking-tight sm:text-[42px]">Compare rental car branches</h1>
         <p className="max-w-[60ch] text-muted-foreground">Compare airport and neighborhood pickup and return options by rental cost and travel to each branch.</p>
       </section>
       <Card>
         <CardBody>
           <form onSubmit={submit} className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Pickup city or area"><input className={field} name="origin" required maxLength={160} placeholder="City or area" value={pickupArea} onChange={(event) => setPickupArea(event.target.value)} /></Field>
-              <Field label="Return city or area"><input className={field} name="destination" maxLength={160} placeholder="Same as pickup if blank" value={returnArea} onChange={(event) => setReturnArea(event.target.value)} /></Field>
               {(["pickup", "return"] as const).map((leg) => {
-                const label = leg === "pickup" ? "Pickup" : "Return";
-                const area = leg === "pickup" ? pickupArea : returnArea.trim() || pickupArea;
+                const isPickup = leg === "pickup";
+                const label = isPickup ? "Pickup" : "Return";
+                const area = isPickup ? pickupArea : returnArea.trim() || pickupArea;
                 const inPacific = usesBayAreaTime(area);
                 return (
-                  <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2" key={leg}>
-                    <Field label={label + " date and time"}>
-                      <input className={field} name={leg} type="datetime-local" required />
-                    </Field>
-                    <Field label="UTC offset">
-                      <input className={field} name={leg + "Offset"} placeholder={inPacific ? "Auto" : "±HH:MM"}
-                        aria-describedby={leg + "-zone-help"} />
-                    </Field>
-                    <p id={leg + "-zone-help"} className="col-span-2 text-[13px] text-muted-foreground">
-                      {inPacific ? "Pacific time (Bay Area), adjusted for daylight saving."
-                        : "For other areas, enter the local UTC offset on that date, or Z for UTC."}
-                    </p>
-                  </div>
+                  <fieldset key={leg} className="@container min-w-0 rounded-lg border px-3 pb-3 sm:px-4">
+                    <legend className="px-1 text-[16px] font-semibold">{label}</legend>
+                    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-end gap-x-2 gap-y-3 @min-[325px]:grid-cols-[minmax(0,1fr)_5.5rem]">
+                      <div className="col-span-2">
+                        <Field label={label + " city or area"}>
+                          <input
+                            className={field}
+                            name={isPickup ? "origin" : "destination"}
+                            required={isPickup}
+                            maxLength={160}
+                            placeholder={isPickup ? "City or area" : "Same as pickup if blank"}
+                            value={isPickup ? pickupArea : returnArea}
+                            onChange={(event) => (isPickup ? setPickupArea : setReturnArea)(event.target.value)}
+                          />
+                        </Field>
+                      </div>
+                      <div className="col-span-2 @min-[325px]:col-span-1">
+                        <Field label={label + " date and time"}>
+                          <input className={field} name={leg} type="datetime-local" required />
+                        </Field>
+                      </div>
+                      <Field label="UTC offset">
+                        <input className={field} name={leg + "Offset"} placeholder={inPacific ? "Auto" : "±HH:MM"}
+                          aria-describedby={leg + "-zone-help"} />
+                      </Field>
+                      <p id={leg + "-zone-help"} className="text-[13px] @min-[325px]:col-span-2 text-muted-foreground">
+                        {inPacific ? "Pacific time (Bay Area), adjusted for daylight saving."
+                          : "For other areas, enter the local UTC offset on that date, or Z for UTC."}
+                      </p>
+                    </div>
+                  </fieldset>
                 );
               })}
             </div>
@@ -155,9 +185,9 @@ export function RentalSearch() {
               </Field>
               <label className="flex min-h-11 items-center gap-2 self-end text-[15px]"><input type="checkbox" name="oneWay" defaultChecked /> Allow return to a different branch</label>
             </div>
-            <details className="border-t pt-3 text-[15px]">
+            <details className="border-t text-[15px]">
               <summary className={disclosure}>Vehicle and branch preferences</summary>
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="mt-3 grid gap-3 min-[380px]:grid-cols-2 sm:grid-cols-3">
                 <Field label="Car class"><input name="carClass" className={field} placeholder="Any" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,63}" /></Field>
                 <Field label="Driver age"><input name="age" className={field} type="number" min={16} max={110} defaultValue={30} required /></Field>
                 <Field label="Drivers"><input name="drivers" className={field} type="number" min={1} max={10} defaultValue={1} required /></Field>
@@ -175,23 +205,28 @@ export function RentalSearch() {
               </div>
               <p className="mt-2 text-[13px] text-muted-foreground">Guido uses coordinates to measure straight-line distance. Suppliers receive the city or area and rental details.</p>
             </details>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={pending}>Search rental branches</Button>
-              <Button type="button" variant="secondary" disabled={pending}
+            <div ref={searchActions} className="flex flex-wrap gap-2">
+              <Button type="submit" aria-disabled={pending} className="aria-disabled:cursor-wait aria-disabled:opacity-50"
+                onClick={(event) => { if (pending) event.preventDefault(); }}>
+                Search rental branches
+              </Button>
+              <Button type="button" variant="secondary" aria-disabled={pending} className="aria-disabled:cursor-wait aria-disabled:opacity-50"
                 onClick={() => void search(sampleTrip, "fixture", "San Mateo, Belmont and SFO")}>Try sample trip</Button>
+            </div>
+            <div role="status" className="empty:mt-0!">
+              {pending ? <Banner announce={false}>Checking branch combinations…</Banner> : null}
+              {error ? <Banner tone="warning" announce={false}>{error}</Banner> : null}
             </div>
           </form>
         </CardBody>
       </Card>
 
-      {pending ? <Banner>Checking branch combinations…</Banner> : null}
-      {error ? <Banner tone="warning">{error}</Banner> : null}
-      {result ? <SearchResults result={result.data} route={result.route} /> : null}
+      {result ? <SearchResults result={result.data} route={result.route} headingRef={resultsHeading} /> : null}
     </main>
   );
 }
 
-function SearchResults({ result, route }: { result: Comparison; route: string }) {
+function SearchResults({ result, route, headingRef }: { result: Comparison; route: string; headingRef: Ref<HTMLHeadingElement> }) {
   const [limit, setLimit] = useState(12);
   const partial = result.coverage.some(({ status }) => status === "partial" || status === "unavailable" || status === "unverified");
   const available = result.options.length > 0;
@@ -199,14 +234,15 @@ function SearchResults({ result, route }: { result: Comparison; route: string })
   return (
     <section className="space-y-4" aria-labelledby="results-title">
       <div>
-        <h2 id="results-title" className="text-[24px] font-bold tracking-tight">{route}</h2>
+        <h2 id="results-title" ref={headingRef} tabIndex={-1} className="scroll-mt-6 wrap-anywhere text-[24px] font-bold tracking-tight">{route}</h2>
         <p className="text-[14px] text-muted-foreground">
           <time dateTime={result.request.pickupAt}>{dateTime(result.request.pickupAt)}</time>
           {" → "}<time dateTime={result.request.returnAt}>{dateTime(result.request.returnAt)}</time>
         </p>
       </div>
       {result.environment === "fixture" ? <Banner tone="sample">Synthetic quotes and branch details for an offline comparison.</Banner> : null}
-      {partial ? <Banner tone="warning">Some combinations or suppliers could not be fully checked. Review coverage below.</Banner> : null}
+      {partial ? <Banner tone="warning">Some combinations or suppliers could not be fully checked.{" "}
+        <a href="#supplier-coverage" className="font-medium underline underline-offset-4">Review supplier coverage</a>.</Banner> : null}
       {!result.recommendation && available ? <Banner tone="warning">No offer had enough information to meet the selected preferences and rank.</Banner> : null}
       {!available && confirmedNoCars
         ? <Banner>Suppliers reported no cars for the combinations they could check.</Banner> : null}
@@ -216,13 +252,13 @@ function SearchResults({ result, route }: { result: Comparison; route: string })
         <Button variant="secondary" onClick={() => setLimit(limit + 12)}>Show more offers ({result.options.length - limit} remaining)</Button>
       ) : null}
       <Card>
-        <CardBody className="space-y-3">
-          <h3 className="font-semibold">Supplier coverage</h3>
+        <CardBody className="divide-y">
+          <h3 id="supplier-coverage" tabIndex={-1} className="scroll-mt-6 pb-3 font-semibold">Supplier coverage</h3>
           {result.coverage.map((entry) => (
-            <details key={entry.supplierId} className="text-[15px]">
+            <details key={entry.supplierId} className="text-[15px] open:pb-3">
               <summary className={disclosure}>{entry.supplier} · {coverageLabels[entry.status]}
                 {" · "}{entry.pairsChecked}/{entry.pairsPlanned + entry.omitted.pairs} combinations attempted</summary>
-              <p className="mt-2 text-[14px]">Pickup catalog {entry.discovery.pickup.state} · Return catalog {entry.discovery.return.state} · {entry.quotesAttempted} quote requests
+              <p className="text-[14px]">Pickup catalog {entry.discovery.pickup.state} · Return catalog {entry.discovery.return.state} · {entry.quotesAttempted} quote requests
                 {entry.followupsAttempted > 0 ? ` · ${entry.followupsAttempted} follow-up requests` : ""}</p>
               {entry.status === "unverified" ? <p className="text-[14px]">This supplier needs an authorized quote source.</p> : null}
               {entry.omitted.pairs > 0 ? (
@@ -284,15 +320,15 @@ function OfferCard({ option, currency }: { option: Option; currency: string }) {
   const heading = option.rank === 1 ? "Recommended among checked offers" : option.rank ? `Rank ${option.rank}`
     : option.status === "provisional" ? "Incomplete estimate" : "Outside preferences";
   return (
-    <Card>
+    <Card className={option.rank === 1 ? "border border-primary/35!" : undefined}>
       <CardBody className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <p className="text-[13px] font-medium text-primary-strong">{heading}</p>
-            <h3 className="font-semibold">{option.supplier} · {offer.vehicle}</h3>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="space-y-1">
+            <p className={option.rank === 1 ? "text-[14px] font-semibold text-primary-strong" : "text-[13px] font-medium text-muted-foreground"}>{heading}</p>
+            <h3 className="text-[17px] font-semibold">{option.supplier} · {offer.vehicle}</h3>
           </div>
           <div className="tabular">
-            <p className="text-[19px] font-semibold">{option.estimatedTotalCents === null ? "Total unknown" : money(option.estimatedTotalCents, offer.currency)}</p>
+            <p className={option.rank === 1 ? "text-[28px] font-bold leading-none tracking-tight" : "text-[21px] font-semibold leading-tight"}>{option.estimatedTotalCents === null ? "Total unknown" : money(option.estimatedTotalCents, offer.currency)}</p>
             <p className="text-[13px] text-muted-foreground">Rental and branch access</p>
           </div>
         </div>
@@ -301,7 +337,7 @@ function OfferCard({ option, currency }: { option: Option; currency: string }) {
           <AccessLeg branch={option.return} leg="return" currency={currency} />
         </div>
         {option.reasons.length ? <p className="text-[14px] text-muted-foreground">{option.reasons.join(" ")}</p> : null}
-        <details className="text-[14px]">
+        <details className="border-t text-[14px]">
           <summary className={disclosure}>Price and quote details</summary>
           <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
             {Object.entries(chargeLabels).map(([key, label]) => {
