@@ -493,3 +493,35 @@ test("all primary pairs start before price-ordered supplemental reads", async ()
   assert.equal(order[4], "rules local/apt");
   assert.equal(result.recommendation, null);
 });
+
+test('future quotes beyond five minutes are provisional and allow fallback', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2029-01-01T12:00:00Z') });
+  const future = tool('future', { async quote() { return quote(completeCharges, {quotedAt:'2029-01-01T12:05:00.001Z'}); } }, 'fixture');
+  const current = tool('current', { async quote() { return quote(completeCharges); } }, 'fixture');
+  const alone = await compareRentals(onePair, [supplier([future])], 'fixture');
+  assert.equal(alone.options[0].rank, null);
+  assert.equal(alone.options[0].estimatedTotalCents, null);
+  const fallback = await compareRentals(onePair, [supplier([future, current])], 'fixture');
+  assert.equal(fallback.options[0].source.id, 'current');
+  const within = tool('within', { async quote() { return quote(completeCharges, {quotedAt:'2029-01-01T12:05:00Z'}); } }, 'fixture');
+  assert.ok((await compareRentals(onePair, [supplier([within])], 'fixture')).recommendation);
+});
+
+test('rental API rejects malformed UTF-8 and accepts split valid Unicode', async () => {
+  const payload = JSON.stringify({environment:'fixture', trip:{...trip, origin:{area:'Café'}}});
+  const bytes = new TextEncoder().encode(payload);
+  const unicode = bytes.indexOf(0xc3);
+  const request = (chunks) => new Request('http://localhost/api/rental-search', {method:'POST', headers:{'content-type':'application/json'}, duplex:'half', body:new ReadableStream({start(c) { for (const chunk of chunks) c.enqueue(chunk); c.close(); }})});
+  assert.equal((await POST(request([bytes.slice(0, unicode), new Uint8Array([0xff]), bytes.slice(unicode + 2)]))).status, 400);
+  assert.equal((await POST(request([bytes.slice(0, unicode + 1), bytes.slice(unicode + 1)]))).status, 200);
+});
+
+test('trip timestamps enforce valid explicit offsets', async () => {
+  const { tripSchema } = await import('../lib/rental/contracts.ts');
+  for (const offset of ['Z', '+05:30', '+05:45', '+14:00', '-14:00']) {
+    assert.equal(tripSchema.safeParse({...trip, pickupAt:`2030-01-01T10:00:00${offset}`, returnAt:`2030-01-02T10:00:00${offset}`}).success, true, offset);
+  }
+  for (const offset of ['+23:59', '-00:00', '+14:01', '-15:00']) {
+    assert.equal(tripSchema.safeParse({...trip, pickupAt:`2030-01-01T10:00:00${offset}`, returnAt:`2030-01-02T10:00:00${offset}`}).success, false, offset);
+  }
+});

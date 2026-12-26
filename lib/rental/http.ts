@@ -10,7 +10,7 @@ const respond = (data: object, status = 200) => Response.json(data, { status, he
 async function readInput(request: Request) {
   const reader = request.body?.getReader();
   if (!reader) return null;
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let bytes = 0;
   let text = "";
   while (true) {

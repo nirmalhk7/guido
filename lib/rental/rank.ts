@@ -16,6 +16,9 @@ type Preferences = Trip["preferences"];
 const staleAfterMinutes = 60;
 
 export function staleQuoteReason({ offer, source }: OptionFacts) {
+  if (offer.quotedAt && Date.parse(offer.quotedAt) - Date.parse(source.observedAt) > 5 * 60_000) {
+    return "Supplier quote is more than 5 minutes in the future.";
+  }
   if (offer.quotedAt && Date.parse(source.observedAt) - Date.parse(offer.quotedAt) > staleAfterMinutes * 60_000) {
     return `Supplier quote was already more than ${staleAfterMinutes} minutes old when checked.`;
   }
