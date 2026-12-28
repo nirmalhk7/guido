@@ -221,8 +221,8 @@ async function discover(supplier: string, tools: ProviderTool[], input: CatalogR
   };
 }
 
-function quoteCoverage(option: OptionFacts, request: QuoteRequest) {
-  if (staleQuoteReason(option) || option.offer.currency !== request.currency
+function quoteCoverage(option: OptionFacts, request: QuoteRequest, staleReason: string | undefined) {
+  if (staleReason || option.offer.currency !== request.currency
     || (request.carClass && option.offer.carClass !== request.carClass)
     || (request.minSeats !== undefined && (option.offer.seats ?? 0) < request.minSeats)) return 0;
   return chargeKeys.filter((key) => option.offer.charges[key] != null).length;
@@ -238,7 +238,7 @@ async function quotePair(
     driverAge: trip.preferences.driverAge, drivers: trip.preferences.drivers,
   };
   const attempts: Attempt[] = [];
-  const options = new Map<string, OptionFacts>();
+  const options = new Map<string, { option: OptionFacts; coverage: number }>();
   const plans = new Map<string, FollowupPlan>();
   let outcome: Attempt["outcome"] = "unavailable";
   for (const tool of tools) {
@@ -272,17 +272,19 @@ async function quotePair(
             source: { id: tool.id, environment: tool.environment, observedAt, url: offer.sourceUrl },
           };
           const previous = options.get(offer.id);
-          if (!previous || quoteCoverage(option, input) > quoteCoverage(previous, input)) {
-            options.set(offer.id, option);
+          const reason = staleQuoteReason(option);
+          const coverage = quoteCoverage(option, input, reason);
+          if (!previous || coverage > previous.coverage) {
+            options.set(offer.id, { option, coverage });
             if (followup) plans.set(offer.id, { source: tool, option, followup });
             else plans.delete(offer.id);
           }
-          staleReason ??= staleQuoteReason(option);
-          complete &&= quoteCoverage(option, input) === chargeKeys.length;
+          staleReason ??= reason;
+          complete &&= coverage === chargeKeys.length;
         }
         row.outcome = complete ? "complete" : "partial";
         if (!complete) row.reason = quote.partialReason ?? staleReason ?? "Some required charges or quotes meeting the requested vehicle and currency criteria were unavailable.";
-        if (complete && [...options.values()].every((option) => quoteCoverage(option, input) === chargeKeys.length)) {
+        if (complete && [...options.values()].every(({ coverage }) => coverage === chargeKeys.length)) {
           outcome = "complete";
           break;
         }
@@ -294,7 +296,10 @@ async function quotePair(
     if (signal.aborted) break;
   }
   return {
-    attempts, options: [...options.values()], plans: [...plans.values()], outcome: attempts.length ? outcome : "untried" as const,
+    attempts,
+    options: Array.from(options.values(), ({ option }) => option),
+    plans: [...plans.values()],
+    outcome: attempts.length ? outcome : "untried" as const,
     reason: attempts.length ? undefined : untriedReason(budget, signal),
   };
 }

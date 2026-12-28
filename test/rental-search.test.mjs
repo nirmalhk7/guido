@@ -446,6 +446,24 @@ test("an older quote allows fallback for the same offering", async (t) => {
   assert.equal(result.coverage[0].quotesAttempted, 2);
 });
 
+test("a complete fallback must cover every retained offer before stopping", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2029-01-01T12:00:00Z") });
+  const first = tool("first", { async quote() {
+    return quote(completeCharges, { quotedAt: "2029-01-01T10:59:59.999Z" });
+  } }, "fixture");
+  const second = tool("second", { async quote() {
+    return quote(completeCharges, { id: "other" });
+  } }, "fixture");
+  const third = tool("third", { async quote() {
+    return quote(completeCharges, { quotedAt: "2029-01-01T12:00:00+01:00" });
+  } }, "fixture");
+  const result = await compareRentals(onePair, [supplier([first, second, third])], "fixture");
+  assert.equal(result.coverage[0].quotesAttempted, 3);
+  assert.equal(result.coverage[0].pairs[0].status, "complete");
+  assert.deepEqual(result.options.map(({ offer, source, rank }) => [offer.id, source.id, rank]),
+    [["car", "third", 1], ["other", "second", 2]]);
+});
+
 test("supplier stop signals prevent further paced calls and leave the remaining pairs untried", async () => {
   let calls = 0;
   const blocked = tool("blocked", {
