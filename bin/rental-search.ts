@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { text } from "node:stream/consumers";
+import { buffer } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { ZodError } from "zod";
 import { loadSuppliers } from "../lib/rental/config.ts";
@@ -15,8 +15,8 @@ async function main() {
   if (values.help) return console.log(usage);
   if (positionals.length !== 1) throw new Error(usage);
   const [file] = positionals;
-  const raw = file === "-" ? await text(process.stdin)
-    : await readFile(file, "utf8");
+  const bytes = file === "-" ? await buffer(process.stdin) : await readFile(file);
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const trip = tripSchema.parse(JSON.parse(raw));
   const environment = values.fixture ? "fixture" : "live";
   const suppliers = await loadSuppliers(environment, values.config);

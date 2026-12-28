@@ -25,8 +25,11 @@ type Attempt = {
 };
 
 async function invoke<T>(operation: (signal: AbortSignal) => Promise<T>, searchSignal: AbortSignal) {
-  const signal = AbortSignal.any([searchSignal, AbortSignal.timeout(operationTimeout)]);
-  signal.throwIfAborted();
+  searchSignal.throwIfAborted();
+  // AbortSignal.timeout alone lets the CLI exit while the adapter is still pending.
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([searchSignal, deadline.signal]);
+  const timer = setTimeout(() => deadline.abort(new DOMException("The source timed out.", "TimeoutError")), operationTimeout);
   let abort: () => void = () => {};
   const timeout = new Promise<never>((_, reject) => {
     abort = () => reject(signal.reason);
@@ -35,6 +38,7 @@ async function invoke<T>(operation: (signal: AbortSignal) => Promise<T>, searchS
   try {
     return await Promise.race([timeout, operation(signal)]);
   } finally {
+    clearTimeout(timer);
     signal.removeEventListener("abort", abort);
   }
 }
