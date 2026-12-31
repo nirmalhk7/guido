@@ -203,8 +203,52 @@ test("portable UI and Playwright compare each ordered pair against a controlled 
     assert.equal(calls.length, originalCalls);
   });
 
+  for (const count of [27, 18]) {
+    await t.test(`show more keeps keyboard focus in ${count} fixture offers`, async () => {
+      await checkOfferPagination(page, result, count);
+    });
+  }
+
   await page.getByRole("link", { name: "Audit-trail demo" }).click();
   await page.getByRole("link", { name: "Search rentals" }).waitFor();
   assert.deepEqual(errors, []);
   assert.equal((await fetch(`${baseUrl}/api/book`, { method: "POST" })).status, 405);
 });
+
+async function checkOfferPagination(page, result, count) {
+  const first = result.options[0];
+  const options = Array.from({ length: count }, (_, index) => ({
+    ...first, id: `fixture-${index + 1}`, rank: index + 1,
+    offer: { ...first.offer, vehicle: `Fixture car ${index + 1}` },
+  }));
+  await page.route("**/api/rental-search", (route) => route.fulfill({
+    json: { ...result, environment: "fixture", options, recommendation: options[0].id },
+  }), { times: 1 });
+  await page.getByRole("button", { name: "Try sample trip" }).click();
+  const headings = page.getByRole("heading", { name: /Fixture car / });
+  const prices = page.getByText("Price and quote details", { exact: true });
+  const more = page.getByRole("button", { name: /^Show more offers/ });
+  await headings.nth(11).waitFor();
+  assert.equal(await headings.count(), 12);
+  await prices.first().click();
+  const firstPrice = await prices.first().elementHandle();
+
+  for (let shown = 12; shown < count; shown += 12) {
+    await more.focus();
+    const before = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press("Enter");
+    await headings.nth(shown).waitFor();
+    const heading = headings.nth(shown);
+    const focus = await heading.evaluate(async (element) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { focused: element === document.activeElement, active: document.activeElement.tagName, scroll: window.scrollY };
+    });
+    await page.keyboard.press("Tab");
+    const correctTab = await prices.nth(shown).evaluate((element) => element === document.activeElement);
+    assert.ok(focus.focused && correctTab, `Offer ${shown + 1}: focus was on ${focus.active}; Tab reached its price details: ${correctTab}`);
+    assert.equal(focus.scroll, before);
+    assert.equal(await headings.count(), Math.min(shown + 12, count));
+    assert.ok(await firstPrice.evaluate((element) => element.isConnected && element.parentElement.open));
+  }
+  assert.equal(await more.count(), 0);
+}
