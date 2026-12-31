@@ -4,6 +4,7 @@ import {
   type Branch, type CatalogRequest, type Environment, type FollowupOperation, type QuoteFollowup, type RunFollowup,
   type QuoteRequest, type Supplier, type Tool, type Trip,
 } from "./contracts.ts";
+import { BranchCatalog, catalogAuditReason, type CatalogBranch } from "./branch-catalog.ts";
 import { rankOptions, staleQuoteReason, type EvaluatedBranch, type OptionFacts } from "./rank.ts";
 
 const maxConcurrentQuotes = 3;
@@ -52,8 +53,9 @@ function failure(error: unknown) {
   return error instanceof ToolReadError ? error.message : "The source could not be read or returned invalid data.";
 }
 
-function evaluateBranch(branch: Branch, endpoint: Endpoint, supplier: string, leg: Leg): EvaluatedBranch {
-  const estimate = endpoint.accessByBranch.find((entry) => entry.supplier === supplier && entry.branchId === branch.id);
+function evaluateBranch({ identityConflict, ...branch }: CatalogBranch, endpoint: Endpoint, supplier: string, leg: Leg): EvaluatedBranch {
+  const estimate = identityConflict ? undefined
+    : endpoint.accessByBranch.find((entry) => entry.supplier === supplier && entry.branchId === branch.id);
   const center = endpoint.label || endpoint.coordinates ? undefined
     : leg === "pickup" ? branch.centerToPickup : branch.returnToCenter;
   const access = estimate ? { minutes: estimate.minutes, costCents: estimate.costCents, note: estimate.note }
@@ -71,7 +73,7 @@ function evaluateBranch(branch: Branch, endpoint: Endpoint, supplier: string, le
   return { ...branch, access: { ...access, basis: estimate ? "user_estimate" : center ? "area_center" : "unknown", straightLineKm } };
 }
 
-function selectBranches(branches: Branch[], endpoint: Endpoint, supplier: string, leg: Leg, trip: Trip) {
+function selectBranches(branches: CatalogBranch[], endpoint: Endpoint, supplier: string, leg: Leg, trip: Trip) {
   const kind = leg === "pickup" ? trip.preferences.pickupKind : trip.preferences.returnKind;
   return branches
     .filter((branch) => (!kind || branch.kind === kind) && (!endpoint.candidateBranches
@@ -169,7 +171,7 @@ type FollowupPlan = { source: ProviderTool; option: OptionFacts; followup: Quote
 
 async function discover(supplier: string, tools: ProviderTool[], input: CatalogRequest, legs: Leg[], budget: Budget, signal: AbortSignal) {
   const attempts: Attempt[] = [];
-  const branches = new Map<string, Branch>();
+  const branches = new BranchCatalog();
   let pages = 0;
   let complete = false;
   for (const tool of tools) {
@@ -193,14 +195,13 @@ async function discover(supplier: string, tools: ProviderTool[], input: CatalogR
           }, signal));
         });
         if (!catalog) break;
-        for (const branch of catalog.branches) {
-          if (!branches.has(branch.id)) branches.set(branch.id, branch);
-        }
+        const conflicts = branches.addPage(catalog.branches);
         cursor = catalog.nextCursor;
         row.reason = catalog.partialReason;
         if (cursor && cursors.has(cursor)) row.reason ??= "The source repeated a catalog cursor.";
         if (cursor && pages >= budget.limits.catalogPagesPerLeg) row.reason ??= "Catalog page budget reached before the source finished.";
         partial ||= row.reason !== undefined;
+        row.reason = catalogAuditReason(row.reason, conflicts);
         row.outcome = row.reason || cursor ? "partial" : "complete";
         if (cursor && (cursors.has(cursor) || pages >= budget.limits.catalogPagesPerLeg)) break;
         if (cursor) cursors.add(cursor);
@@ -217,8 +218,9 @@ async function discover(supplier: string, tools: ProviderTool[], input: CatalogR
     } while (cursor && !signal.aborted);
     if (complete || pages >= budget.limits.catalogPagesPerLeg) break;
   }
+  complete = branches.isComplete(complete);
   return {
-    branches: [...branches.values()], attempts, complete, pages,
+    branches: branches.branches, attempts, complete, pages,
     state: complete ? "complete" as const : branches.size ? "partial" as const
       : attempts.length ? "unavailable" as const : "unverified" as const,
   };

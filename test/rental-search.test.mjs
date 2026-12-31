@@ -543,3 +543,86 @@ test('trip timestamps enforce valid explicit offsets', async () => {
     assert.equal(tripSchema.safeParse({...trip, pickupAt:`2030-01-01T10:00:00${offset}`, returnAt:`2030-01-02T10:00:00${offset}`}).success, false, offset);
   }
 });
+
+function pagedPickup(records) {
+  return tool("paged-catalog", {
+    async listBranches({ area, cursor }) {
+      if (area === onePair.destination.area) return { branches: [airport] };
+      const index = cursor === undefined ? 0 : Number(cursor);
+      return { branches: [records[index]], nextCursor: index + 1 < records.length ? String(index + 1) : undefined };
+    },
+  });
+}
+
+test("a compatible fallback supplies missing branch access without changing quote attribution", async () => {
+  const first = tool("directory", {
+    async listBranches() {
+      return { branches: [{ id: "local", name: localBranch.name, kind: localBranch.kind, hours: "09:00 to 17:00" }],
+        partialReason: "The directory omitted travel estimates." };
+    },
+    async quote() { return quote({ ...completeCharges, oneWay: null }); },
+  });
+  const result = await compareRentals(onePair, [supplier([first, tool("contract")])], "live");
+  const [option] = result.options;
+  assert.equal(result.recommendation, option.id);
+  assert.equal(option.pickup.hours, "09:00 to 17:00");
+  assert.equal(option.pickup.access.costCents, 400);
+  assert.equal(option.return.access.costCents, 2500);
+  assert.equal(option.estimatedTotalCents, 24700);
+  assert.equal(option.source.id, "contract");
+  assert.deepEqual(result.attempts.filter(row => row.operation === "quote").map(row => row.outcome), ["partial", "complete"]);
+});
+
+test("catalog pages use a real directed estimate and never assemble one from complementary records", async (t) => {
+  const time = { ...localBranch, centerToPickup: { minutes: 13 } };
+  const cost = { ...localBranch, centerToPickup: { costCents: 0 } };
+  await t.test("complementary fields stay separate", async () => {
+    const result = await compareRentals(onePair, [supplier([pagedPickup([time, cost])])], "live");
+    assert.equal(result.recommendation, null);
+    assert.equal(result.options[0].pickup.access.minutes, 13);
+    assert.equal(result.options[0].pickup.access.costCents, null);
+  });
+  await t.test("a real compatible observation fills the gap", async () => {
+    const complete = { ...localBranch, centerToPickup: { minutes: 13, costCents: 0 } };
+    const result = await compareRentals(onePair, [supplier([pagedPickup([time, cost, complete])])], "live");
+    assert.equal(result.recommendation, result.options[0].id);
+    assert.equal(result.options[0].pickup.access.costCents, 0);
+  });
+});
+
+test("conflicting duplicate branch records stay unknown and are visible in the catalog audit", async (t) => {
+  const earlier = { ...localBranch, address: "100 Synthetic Way" };
+  const differentPrice = { ...earlier, centerToPickup: { minutes: 13, costCents: 50 } };
+  const differentAddress = { ...earlier, address: "200 Synthetic Way" };
+  for (const [label, middle] of [["travel estimate", differentPrice], ["station identity", differentAddress]]) {
+    await t.test(label, async () => {
+      const result = await compareRentals(onePair, [supplier([pagedPickup([earlier, middle, earlier])])], "live");
+      const [option] = result.options;
+      assert.equal(result.recommendation, null);
+      assert.equal(option.pickup.address, earlier.address);
+      assert.equal(option.pickup.access.basis, "unknown");
+      assert.equal(option.pickup.access.costCents, null);
+      assert.equal(option.return.access.costCents, 2500);
+      assert.equal(result.coverage[0].discovery.pickup.state, "partial");
+      assert.equal(result.coverage[0].discovery.pickup.pagesAttempted, 3);
+      assert.ok(result.attempts.some(row => row.operation === "pickup" && /conflicting branch/i.test(row.reason ?? "")));
+    });
+  }
+});
+
+test("a user cost can replace a conflicting catalog estimate when the station identity is known", async () => {
+  const request = { ...onePair, origin: {
+    ...onePair.origin, accessByBranch: [{ supplier: "test", branchId: "local", minutes: 5, costCents: 0 }],
+  } };
+  const earlier = { ...localBranch, address: "100 Synthetic Way" };
+  const differentPrice = { ...earlier, centerToPickup: { minutes: 13, costCents: 50 } };
+  const differentAddress = { ...earlier, address: "200 Synthetic Way" };
+  const search = (duplicate) => compareRentals(request, [supplier([pagedPickup([earlier, duplicate])])], "live");
+  const known = await search(differentPrice);
+  assert.equal(known.recommendation, known.options[0].id);
+  assert.equal(known.options[0].pickup.access.basis, "user_estimate");
+  const ambiguous = await search(differentAddress);
+  assert.equal(ambiguous.recommendation, null);
+  assert.equal(ambiguous.options[0].pickup.access.costCents, null);
+  assert.equal(ambiguous.options[0].pickup.access.basis, "unknown");
+});
