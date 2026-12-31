@@ -5,6 +5,8 @@ const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 const money = z.int().min(0).max(100_000_000);
 const minutes = z.number().min(0).max(1440);
 const dateTime = z.iso.datetime({ offset: true });
+const tripDateTime = dateTime.refine((value) => /(?:Z|\+(?:(?:0\d|1[0-3]):[0-5]\d|14:00)|-(?!00:00)(?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/.test(value),
+  "Use Z or a UTC offset between -14:00 and +14:00");
 const currency = z.string().regex(/^[A-Z]{3}$/);
 export const coordinatesSchema = z.strictObject({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) });
 export const branchKind = z.enum(["airport", "non_airport"]);
@@ -26,8 +28,8 @@ const area = z.strictObject({
 export const tripSchema = z.strictObject({
   origin: area,
   destination: area.optional(),
-  pickupAt: dateTime,
-  returnAt: dateTime,
+  pickupAt: tripDateTime,
+  returnAt: tripDateTime,
   preferences: z.strictObject({
     oneWay: z.boolean().default(true),
     pickupKind: branchKind.optional(),

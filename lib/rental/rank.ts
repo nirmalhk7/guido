@@ -16,7 +16,12 @@ type Preferences = Trip["preferences"];
 const staleAfterMinutes = 60;
 
 export function staleQuoteReason({ offer, source }: OptionFacts) {
-  if (offer.quotedAt && Date.parse(source.observedAt) - Date.parse(offer.quotedAt) > staleAfterMinutes * 60_000) {
+  if (!offer.quotedAt) return;
+  const ageMs = Date.parse(source.observedAt) - Date.parse(offer.quotedAt);
+  if (ageMs < -5 * 60_000) {
+    return "Supplier quote is more than 5 minutes in the future.";
+  }
+  if (ageMs > staleAfterMinutes * 60_000) {
     return `Supplier quote was already more than ${staleAfterMinutes} minutes old when checked.`;
   }
 }
@@ -27,11 +32,15 @@ const priorities = {
 } satisfies Record<Preferences["priority"], string>;
 
 export function evaluateOption(option: OptionFacts, preferences: Preferences) {
-  const charges = Object.fromEntries(chargeKeys.map((key) => [key, option.offer.charges[key] ?? null])) as
-    Record<typeof chargeKeys[number], number | "included" | null>;
-  const missingCharges = chargeKeys.filter((key) => charges[key] === null);
-  const knownRentalCents = Object.values(charges).reduce<number | null>((sum, value) =>
-    typeof value === "number" ? (sum ?? 0) + value : sum, null);
+  const charges = {} as Record<typeof chargeKeys[number], number | "included" | null>;
+  const missingCharges: (typeof chargeKeys[number])[] = [];
+  let knownRentalCents: number | null = null;
+  for (const key of chargeKeys) {
+    const value = option.offer.charges[key] ?? null;
+    charges[key] = value;
+    if (value === null) missingCharges.push(key);
+    if (typeof value === "number") knownRentalCents = (knownRentalCents ?? 0) + value;
+  }
   const rentalTotalCents = missingCharges.length ? null : knownRentalCents;
   const pickup = option.pickup.access;
   const dropoff = option.return.access;
@@ -87,11 +96,11 @@ const sortValue = (value: number | null) => value ?? Number.MAX_SAFE_INTEGER;
 
 export function rankOptions(options: OptionFacts[], preferences: Preferences) {
   const { priority } = preferences;
-  const metric = (option: EvaluatedOption) => ({
-    total_cost: option.estimatedTotalCents,
-    pickup_access: option.pickup.access.minutes,
-    return_access: option.return.access.minutes,
-  })[priority];
+  const metric = {
+    total_cost: (option: EvaluatedOption) => option.estimatedTotalCents,
+    pickup_access: (option: EvaluatedOption) => option.pickup.access.minutes,
+    return_access: (option: EvaluatedOption) => option.return.access.minutes,
+  }[priority];
   const sorted = options.map((option) => evaluateOption(option, preferences)).sort((a, b) =>
     statusOrder[a.status] - statusOrder[b.status]
     || sortValue(metric(a)) - sortValue(metric(b))
