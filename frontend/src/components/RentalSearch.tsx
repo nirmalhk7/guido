@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import type { Comparison } from "../../../lib/rental/search";
 import sampleTrip from "../../../examples/rental-trip.json";
 import { Banner } from "@/components/Banner";
@@ -6,10 +6,9 @@ import { Logo } from "@/components/Logo";
 import { Card, CardBody } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { dateTime, money } from "@/lib/format";
-import { rentalLocalTime, usesBayAreaTime } from "@/lib/rental-time";
+import { readRentalForm } from "@/lib/rental-form";
+import { RentalSearchFields, rentalDisclosure as disclosure } from "./RentalSearchFields";
 
-const field = "min-h-11 w-full rounded-md border bg-card px-3 py-2 text-[16px] text-foreground";
-const disclosure = "cursor-pointer font-medium text-primary";
 const chargeLabels = {
   base: "Base rental", taxes: "Taxes", airport: "Airport fees", oneWay: "One-way fee",
   youngDriver: "Young driver fee", additionalDriver: "Additional driver fee", otherMandatory: "Other mandatory charges",
@@ -30,18 +29,24 @@ const attemptLabels = {
   complete: "Complete", partial: "Partial", unavailable: "Unavailable", no_cars: "No cars", untried: "Untried",
 };
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="block space-y-1 text-[14px] font-medium"><span>{label}</span>{children}</label>;
-}
-
 export function RentalSearch() {
-  const [pickupArea, setPickupArea] = useState("");
-  const [returnArea, setReturnArea] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ data: Comparison; route: string } | null>(null);
 
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const searchActions = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (result && (focused === document.body || searchActions.current?.contains(focused))) {
+      resultsHeading.current?.focus({ preventScroll: true });
+      resultsHeading.current?.scrollIntoView({ block: "start" });
+    }
+  }, [result]);
+
   async function search(trip: typeof sampleTrip | Record<string, unknown>, environment: "live" | "fixture", route: string) {
+    if (pending) return;
     setPending(true);
     setError(null);
     setResult(null);
@@ -67,162 +72,77 @@ export function RentalSearch() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const inputs = new FormData(event.currentTarget);
-    const get = (name: string) => String(inputs.get(name) ?? "").trim();
-    const origin = get("origin");
-    const destination = get("destination");
-    const latitude = get("latitude");
-    const longitude = get("longitude");
-    const maxTotal = get("budget");
-    const minSeats = get("minSeats");
+    if (pending) return;
     setResult(null);
-    if (Boolean(latitude) !== Boolean(longitude)) {
-      setError("Enter both latitude and longitude to compare distance from your pickup origin.");
-      return;
-    }
-    const pickupAt = rentalLocalTime(get("pickup"), origin, get("pickupOffset"));
-    const returnAt = rentalLocalTime(get("return"), destination || origin, get("returnOffset"));
-    if ("error" in pickupAt) return setError(`Pickup: ${pickupAt.error}`);
-    if ("error" in returnAt) return setError(`Return: ${returnAt.error}`);
-    if (Date.parse(returnAt.date) <= Date.parse(pickupAt.date)) return setError("Return must be after pickup.");
-    const trip = {
-      origin: {
-        area: origin,
-        coordinates: latitude && longitude ? { latitude: Number(latitude), longitude: Number(longitude) } : undefined,
-      },
-      destination: destination ? { area: destination } : undefined,
-      pickupAt: pickupAt.date,
-      returnAt: returnAt.date,
-      preferences: {
-        priority: get("priority"),
-        oneWay: inputs.has("oneWay"),
-        carClass: get("carClass") || undefined,
-        minSeats: minSeats ? Number(minSeats) : undefined,
-        driverAge: Number(get("age")),
-        drivers: Number(get("drivers")),
-        pickupKind: get("pickupKind") || undefined,
-        returnKind: get("returnKind") || undefined,
-        maxTotalCents: maxTotal ? Math.round(Number(maxTotal) * 100) : undefined,
-      },
-    };
-    void search(trip, "live", `${origin} → ${destination || origin}`);
+    const input = readRentalForm(new FormData(event.currentTarget));
+    if (input.error !== undefined) return setError(input.error);
+    void search(input.trip, "live", input.route);
   }
 
   return (
     <main className="mx-auto max-w-[900px] space-y-6 px-4 pb-16 pt-6 sm:px-8 sm:pt-10">
       <header className="flex items-center justify-between gap-4">
         <Logo />
-        <a className="text-[14px] text-primary hover:underline" href="/?demo">Audit-trail demo</a>
+        <a className="inline-flex min-h-11 items-center text-[14px] text-primary underline-offset-4 hover:underline" href="/?demo">Audit-trail demo</a>
       </header>
       <section aria-labelledby="search-title" className="space-y-3">
-        <h1 id="search-title" className="text-[32px] font-bold leading-tight tracking-tight sm:text-[42px]">Compare rental car branches</h1>
+        <h1 id="search-title" className="max-w-[22ch] text-balance text-[32px] font-bold leading-tight tracking-tight sm:text-[42px]">Compare rental car branches</h1>
         <p className="max-w-[60ch] text-muted-foreground">Compare airport and neighborhood pickup and return options by rental cost and travel to each branch.</p>
       </section>
       <Card>
         <CardBody>
           <form onSubmit={submit} className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Pickup city or area"><input className={field} name="origin" required maxLength={160} placeholder="City or area" value={pickupArea} onChange={(event) => setPickupArea(event.target.value)} /></Field>
-              <Field label="Return city or area"><input className={field} name="destination" maxLength={160} placeholder="Same as pickup if blank" value={returnArea} onChange={(event) => setReturnArea(event.target.value)} /></Field>
-              {(["pickup", "return"] as const).map((leg) => {
-                const label = leg === "pickup" ? "Pickup" : "Return";
-                const area = leg === "pickup" ? pickupArea : returnArea.trim() || pickupArea;
-                const inPacific = usesBayAreaTime(area);
-                return (
-                  <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2" key={leg}>
-                    <Field label={label + " date and time"}>
-                      <input className={field} name={leg} type="datetime-local" required />
-                    </Field>
-                    <Field label="UTC offset">
-                      <input className={field} name={leg + "Offset"} placeholder={inPacific ? "Auto" : "±HH:MM"}
-                        aria-describedby={leg + "-zone-help"} />
-                    </Field>
-                    <p id={leg + "-zone-help"} className="col-span-2 text-[13px] text-muted-foreground">
-                      {inPacific ? "Pacific time (Bay Area), adjusted for daylight saving."
-                        : "For other areas, enter the local UTC offset on that date, or Z for UTC."}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Rank by">
-                <select className={field} name="priority">
-                  <option value="total_cost">Lowest estimated trip cost</option>
-                  <option value="pickup_access">Shortest pickup access</option>
-                  <option value="return_access">Shortest return access</option>
-                </select>
-              </Field>
-              <label className="flex min-h-11 items-center gap-2 self-end text-[15px]"><input type="checkbox" name="oneWay" defaultChecked /> Allow return to a different branch</label>
-            </div>
-            <details className="border-t pt-3 text-[15px]">
-              <summary className={disclosure}>Vehicle and branch preferences</summary>
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <Field label="Car class"><input name="carClass" className={field} placeholder="Any" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,63}" /></Field>
-                <Field label="Driver age"><input name="age" className={field} type="number" min={16} max={110} defaultValue={30} required /></Field>
-                <Field label="Drivers"><input name="drivers" className={field} type="number" min={1} max={10} defaultValue={1} required /></Field>
-                <Field label="Minimum seats"><input name="minSeats" className={field} type="number" min={1} max={20} placeholder="Any" /></Field>
-                {(["pickup", "return"] as const).map((leg) => (
-                  <Field key={leg} label={leg === "pickup" ? "Pickup branch type" : "Return branch type"}>
-                    <select className={field} name={`${leg}Kind`}>
-                      <option value="">Any</option><option value="airport">Airport</option><option value="non_airport">Neighborhood</option>
-                    </select>
-                  </Field>
-                ))}
-                <Field label="Budget (USD)"><input name="budget" className={field} type="number" min={0} max={1000000} step="0.01" placeholder="Any" /></Field>
-                <Field label="Pickup origin latitude"><input name="latitude" className={field} type="number" min={-90} max={90} step="any" placeholder="Optional" /></Field>
-                <Field label="Pickup origin longitude"><input name="longitude" className={field} type="number" min={-180} max={180} step="any" placeholder="Optional" /></Field>
-              </div>
-              <p className="mt-2 text-[13px] text-muted-foreground">Guido uses coordinates to measure straight-line distance. Suppliers receive the city or area and rental details.</p>
-            </details>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={pending}>Search rental branches</Button>
-              <Button type="button" variant="secondary" disabled={pending}
+            <RentalSearchFields />
+            <div ref={searchActions} className="flex flex-wrap gap-2">
+              <Button type="submit" aria-disabled={pending} className="aria-disabled:cursor-wait aria-disabled:opacity-50"
+                onClick={(event) => { if (pending) event.preventDefault(); }}>
+                Search rental branches
+              </Button>
+              <Button type="button" variant="secondary" aria-disabled={pending} className="aria-disabled:cursor-wait aria-disabled:opacity-50"
                 onClick={() => void search(sampleTrip, "fixture", "San Mateo, Belmont and SFO")}>Try sample trip</Button>
+            </div>
+            <div role="status" className="empty:mt-0!">
+              {pending ? <Banner announce={false}>Checking branch combinations…</Banner> : null}
+              {error ? <Banner tone="warning" announce={false}>{error}</Banner> : null}
             </div>
           </form>
         </CardBody>
       </Card>
 
-      {pending ? <Banner>Checking branch combinations…</Banner> : null}
-      {error ? <Banner tone="warning">{error}</Banner> : null}
-      {result ? <SearchResults result={result.data} route={result.route} /> : null}
+      {result ? <SearchResults result={result.data} route={result.route} headingRef={resultsHeading} /> : null}
     </main>
   );
 }
 
-function SearchResults({ result, route }: { result: Comparison; route: string }) {
-  const [limit, setLimit] = useState(12);
+function SearchResults({ result, route, headingRef }: { result: Comparison; route: string; headingRef: Ref<HTMLHeadingElement> }) {
   const partial = result.coverage.some(({ status }) => status === "partial" || status === "unavailable" || status === "unverified");
   const available = result.options.length > 0;
   const confirmedNoCars = result.coverage.some(({ pairs }) => pairs.some(({ status }) => status === "no_cars"));
   return (
     <section className="space-y-4" aria-labelledby="results-title">
       <div>
-        <h2 id="results-title" className="text-[24px] font-bold tracking-tight">{route}</h2>
+        <h2 id="results-title" ref={headingRef} tabIndex={-1} className="scroll-mt-6 wrap-anywhere text-[24px] font-bold tracking-tight">{route}</h2>
         <p className="text-[14px] text-muted-foreground">
           <time dateTime={result.request.pickupAt}>{dateTime(result.request.pickupAt)}</time>
           {" → "}<time dateTime={result.request.returnAt}>{dateTime(result.request.returnAt)}</time>
         </p>
       </div>
       {result.environment === "fixture" ? <Banner tone="sample">Synthetic quotes and branch details for an offline comparison.</Banner> : null}
-      {partial ? <Banner tone="warning">Some combinations or suppliers could not be fully checked. Review coverage below.</Banner> : null}
+      {partial ? <Banner tone="warning">Some combinations or suppliers could not be fully checked.{" "}
+        <a href="#supplier-coverage" className="font-medium underline underline-offset-4">Review supplier coverage</a>.</Banner> : null}
       {!result.recommendation && available ? <Banner tone="warning">No offer had enough information to meet the selected preferences and rank.</Banner> : null}
       {!available && confirmedNoCars
         ? <Banner>Suppliers reported no cars for the combinations they could check.</Banner> : null}
       {available ? <p className="text-[14px] text-muted-foreground">{result.rankingRule}</p> : null}
-      {result.options.slice(0, limit).map((option) => <OfferCard key={option.id} option={option} currency={result.currency} />)}
-      {limit < result.options.length ? (
-        <Button variant="secondary" onClick={() => setLimit(limit + 12)}>Show more offers ({result.options.length - limit} remaining)</Button>
-      ) : null}
+      <RentalOffers options={result.options} currency={result.currency} />
       <Card>
-        <CardBody className="space-y-3">
-          <h3 className="font-semibold">Supplier coverage</h3>
+        <CardBody className="divide-y">
+          <h3 id="supplier-coverage" tabIndex={-1} className="scroll-mt-6 pb-3 font-semibold">Supplier coverage</h3>
           {result.coverage.map((entry) => (
-            <details key={entry.supplierId} className="text-[15px]">
+            <details key={entry.supplierId} className="text-[15px] open:pb-3">
               <summary className={disclosure}>{entry.supplier} · {coverageLabels[entry.status]}
                 {" · "}{entry.pairsChecked}/{entry.pairsPlanned + entry.omitted.pairs} combinations attempted</summary>
-              <p className="mt-2 text-[14px]">Pickup catalog {entry.discovery.pickup.state} · Return catalog {entry.discovery.return.state} · {entry.quotesAttempted} quote requests
+              <p className="text-[14px]">Pickup catalog {entry.discovery.pickup.state} · Return catalog {entry.discovery.return.state} · {entry.quotesAttempted} quote requests
                 {entry.followupsAttempted > 0 ? ` · ${entry.followupsAttempted} follow-up requests` : ""}</p>
               {entry.status === "unverified" ? <p className="text-[14px]">This supplier needs an authorized quote source.</p> : null}
               {entry.omitted.pairs > 0 ? (
@@ -260,6 +180,28 @@ function SearchResults({ result, route }: { result: Comparison; route: string })
 
 type Option = Comparison["options"][number];
 
+const offersPerPage = 12;
+
+function focusOfferHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus({ preventScroll: true });
+}
+
+function RentalOffers({ options, currency }: { options: Option[]; currency: string }) {
+  const [limit, setLimit] = useState(offersPerPage);
+  const firstNewOffer = limit - offersPerPage;
+  return (
+    <>
+      {options.slice(0, limit).map((option, index) => (
+        <OfferCard key={option.id} option={option} currency={currency}
+          headingRef={firstNewOffer > 0 && index === firstNewOffer ? focusOfferHeading : undefined} />
+      ))}
+      {limit < options.length ? (
+        <Button variant="secondary" onClick={() => setLimit(limit + offersPerPage)}>Show more offers ({options.length - limit} remaining)</Button>
+      ) : null}
+    </>
+  );
+}
+
 function AccessLeg({ branch, leg, currency }: { branch: Option["pickup"]; leg: "pickup" | "return"; currency: string }) {
   const { access } = branch;
   const basis = { user_estimate: "User estimate", area_center: "Area-center estimate", unknown: "Travel estimate unavailable" }[access.basis];
@@ -279,29 +221,36 @@ function AccessLeg({ branch, leg, currency }: { branch: Option["pickup"]; leg: "
   );
 }
 
-function OfferCard({ option, currency }: { option: Option; currency: string }) {
-  const { offer, source } = option;
+function OfferHeading({ option, headingRef }: { option: Option; headingRef?: Ref<HTMLHeadingElement> }) {
+  const { offer } = option;
   const heading = option.rank === 1 ? "Recommended among checked offers" : option.rank ? `Rank ${option.rank}`
     : option.status === "provisional" ? "Incomplete estimate" : "Outside preferences";
   return (
-    <Card>
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="space-y-1">
+        <p className={option.rank === 1 ? "text-[14px] font-semibold text-primary-strong" : "text-[13px] font-medium text-muted-foreground"}>{heading}</p>
+        <h3 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-[17px] font-semibold">{option.supplier} · {offer.vehicle}</h3>
+      </div>
+      <div className="tabular">
+        <p className={option.rank === 1 ? "text-[28px] font-bold leading-none tracking-tight" : "text-[21px] font-semibold leading-tight"}>{option.estimatedTotalCents === null ? "Total unknown" : money(option.estimatedTotalCents, offer.currency)}</p>
+        <p className="text-[13px] text-muted-foreground">Rental and branch access</p>
+      </div>
+    </div>
+  );
+}
+
+function OfferCard({ option, currency, headingRef }: { option: Option; currency: string; headingRef?: Ref<HTMLHeadingElement> }) {
+  const { offer, source } = option;
+  return (
+    <Card className={option.rank === 1 ? "border border-primary/35!" : undefined}>
       <CardBody className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <p className="text-[13px] font-medium text-primary-strong">{heading}</p>
-            <h3 className="font-semibold">{option.supplier} · {offer.vehicle}</h3>
-          </div>
-          <div className="tabular">
-            <p className="text-[19px] font-semibold">{option.estimatedTotalCents === null ? "Total unknown" : money(option.estimatedTotalCents, offer.currency)}</p>
-            <p className="text-[13px] text-muted-foreground">Rental and branch access</p>
-          </div>
-        </div>
+        <OfferHeading option={option} headingRef={headingRef} />
         <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">
           <AccessLeg branch={option.pickup} leg="pickup" currency={currency} />
           <AccessLeg branch={option.return} leg="return" currency={currency} />
         </div>
         {option.reasons.length ? <p className="text-[14px] text-muted-foreground">{option.reasons.join(" ")}</p> : null}
-        <details className="text-[14px]">
+        <details className="border-t text-[14px]">
           <summary className={disclosure}>Price and quote details</summary>
           <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
             {Object.entries(chargeLabels).map(([key, label]) => {

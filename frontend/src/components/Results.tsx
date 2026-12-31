@@ -22,8 +22,6 @@ export function Results({ result, ranked, priority, now, pending = [] }: Props) 
 
   return (
     <div className="space-y-6">
-      <CoverageLine result={result} pending={pending} />
-
       <section aria-label={copy.status_labels.recommended}>
         <OptionCard
           option={recommended}
@@ -33,6 +31,8 @@ export function Results({ result, ranked, priority, now, pending = [] }: Props) 
           now={now}
         />
       </section>
+
+      <CoverageLine result={result} pending={pending} />
 
       {alternatives.length > 0 && (
         <section aria-labelledby="alternatives-heading" className="space-y-3">

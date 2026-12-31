@@ -28,7 +28,7 @@ export function OptionCard({ option, variant, why, comparison, now }: Props) {
   const tags = (option.tags ?? []).filter((t) => t in copy.tag_labels);
 
   return (
-    <Card className={cn(isRec && "ring-2 ring-primary")}>
+    <Card className={cn(isRec && "border border-primary/35!")}>
       <CardBody className="space-y-4">
         {isRec && (
           <Badge variant="primary" className="text-[14px]">
