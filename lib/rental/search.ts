@@ -24,15 +24,18 @@ type Attempt = {
   reason?: string;
 };
 
-async function invoke<T>(operation: (signal: AbortSignal) => Promise<T>, searchSignal: AbortSignal) {
+async function invoke<T>(
+  operation: (signal: AbortSignal) => Promise<T>, searchSignal: AbortSignal, timeoutMs = operationTimeout,
+  rejectOnAbort: (reject: () => void) => void = (reject) => reject(),
+) {
   searchSignal.throwIfAborted();
   // AbortSignal.timeout alone lets the CLI exit while the adapter is still pending.
   const deadline = new AbortController();
   const signal = AbortSignal.any([searchSignal, deadline.signal]);
-  const timer = setTimeout(() => deadline.abort(new DOMException("The source timed out.", "TimeoutError")), operationTimeout);
+  const timer = setTimeout(() => deadline.abort(new DOMException("The source timed out.", "TimeoutError")), timeoutMs);
   let abort: () => void = () => {};
   const timeout = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason);
+    abort = () => rejectOnAbort(() => reject(signal.reason));
     signal.addEventListener("abort", abort, { once: true });
   });
   try {
@@ -342,10 +345,11 @@ async function readSupplementals(
       }
     };
     try {
-      const supplementalEvidence = await followup(option.offer.id, read);
+      // Allow cancelled reads to report their outcomes before dropping a stalled callback.
+      const supplementalEvidence = await invoke(() => followup(option.offer.id, read), signal, searchTimeout, setImmediate);
       option.offer = offerSchema.parse({ ...option.offer, supplementalEvidence });
     } catch {
-      // An invalid supplement never replaces the original ordered-pair evidence.
+      // Keep the original ordered-pair evidence if the supplement fails or is cancelled.
     }
   }
   return attempts;
